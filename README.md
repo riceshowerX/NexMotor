@@ -12,7 +12,7 @@
 ![React](https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge&logo=react)
 ![Vite](https://img.shields.io/badge/Vite-5-646CFF?style=for-the-badge&logo=vite)
 ![Three.js](https://img.shields.io/badge/Three.js-0.160-000000?style=for-the-badge&logo=three.js)
-![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?style=for-the-badge&logo=node.js)
+![Node.js](https://img.shields.io/badge/Node.js-20.19%2B-339933?style=for-the-badge&logo=node.js)
 
 [快速开始](#-快速开始) • [功能特性](#-功能特性) • [环境变量](#-环境变量) • [API 概览](#-api-概览) • [项目结构](#-项目结构) • [常用命令](#-常用命令) • [许可证](#-许可证与版权)
 
@@ -45,7 +45,7 @@
 | 3D | Three.js + @react-three/fiber + @react-three/drei（按需加载） |
 | 路由 / 状态 | React Router 6 + Context API + 自定义 Hooks |
 | 国际化 | i18next + react-i18next |
-| 后端 | Node.js 18+ + Express 4 |
+| 后端 | Node.js 20.19+ + Express 4 |
 | 数据库 | SQLite（原生 SQL，全部参数化查询，WAL 模式） |
 | 安全 | helmet、CORS 白名单、express-rate-limit、bcryptjs、JWT |
 
@@ -53,7 +53,7 @@
 
 ### 环境要求
 
-- Node.js ≥ 18.17（推荐 20 LTS）
+- Node.js ≥ 20.19（构建用 Vite 8，要求 20.19+ / 22.12+；推荐 22 LTS）
 - npm ≥ 9
 
 ### 开发模式（前端 3000 / 后端 5000）

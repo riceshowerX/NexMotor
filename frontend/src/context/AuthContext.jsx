@@ -69,7 +69,7 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       await authApi.logout();
-    } catch (error) {
+    } catch {
       // 退出登录失败不影响本地清理
     }
     clearSession();

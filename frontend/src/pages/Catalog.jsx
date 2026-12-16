@@ -26,7 +26,7 @@ export default function Catalog() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   // 只在首次挂载时读取 URL，之后以组件状态为准，避免输入过程被 URL 回写打断
-  const initialState = useMemo(() => parseListState(searchParams), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const initialState = useMemo(() => parseListState(searchParams), []);
 
   const {
     filters,
@@ -49,7 +49,6 @@ export default function Catalog() {
   const queryKey = JSON.stringify(query);
   useEffect(() => {
     setSearchParams(buildListSearch(filters, sortBy, page), { replace: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryKey, page]);
 
   const [exporting, setExporting] = useState(false);
@@ -76,7 +75,7 @@ export default function Catalog() {
     try {
       await navigator.clipboard.writeText(window.location.href);
       message.success(t('catalog.shareCopied'));
-    } catch (copyError) {
+    } catch {
       message.warning(t('catalog.shareFailed'));
     }
   };

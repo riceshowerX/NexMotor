@@ -2,6 +2,29 @@
 
 本项目从 1.1.0 起按「问题 → 改动」的方式记录，详细证据见 `docs/review-2026-12-16.md`。
 
+## [1.2.1] - 2026-12-16
+
+依赖与工具链维护（功能不变，仅消除已披露漏洞 + 跟随上游大版本）。
+
+### 安全
+
+- `sqlite3` 5.1.7 → **6.0.1**：旧版传递的 `node-gyp` 链带入 21 条 `node-tar` 公告（含 2 条 critical，均为安装期 tar 解析问题）；升级并 `npm audit fix` 后后端仅剩 1 条 high（同为安装期 `tar`，需 breaking 变更才能修，已记录）。
+- `react-router-dom` 6 → **7.18.7**：修掉 open redirect（`Link`/`useNavigate` 反斜杠绕过）、SSR `deserializeErrors()` 构造注入、`matchPath` 尾斜杠 ReDoS 等 2 high。
+- `i18next` 23 → **27** / `react-i18next` 14 → **16**：修掉 `deepExtend` 污染内建对象的 DoS 公告。
+- `vite` 5 → **8.4.4**（rolldown 内核）：修掉 dev server 任意请求读取与 `launch-editor` Windows 参数处理（high）等公告。
+- 前端 `npm audit`：**0 vulnerabilities**。
+
+### 工具链
+
+- `eslint` 8 → **9**，`.eslintrc.cjs` 迁移为扁平配置 `eslint.config.js`（react / react-hooks 6 / react-refresh 三插件保持同等规则，3D 组件单独关闭 `react/no-unknown-property`）。
+- 清理 ESLint 9 下已失效的 `eslint-disable` 注释、未使用的 `catch (error)` 变量（改为可选 catch 绑定）。
+- Node 版本要求提升至 **≥ 20.19**（Vite 8 要求），`frontend/package.json` 增加 `engines` 字段。
+
+### 验证
+
+- 后端 36/36 通过；前端 `npm run lint` 0 警告、`check:i18n` 276 键一致、`vite build` 通过（首屏 gzip ≈ 428 KB）。
+- 浏览器走查：`/`、`/catalog?power_min=5&sortBy=power_desc`、`/motors/1`、`/compare?ids=1,4`、`/about`、`/viewer/1`（无 WebGL 降级）、`/admin`（跳登录）、中英切换均正常，无 console error。
+
 ## [1.2.0] - 2026-12-16
 
 第二轮复查：先读源码找真实缺陷，再补测试锁住；随后在此基础上继续加功能。

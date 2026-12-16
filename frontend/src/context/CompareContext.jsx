@@ -20,7 +20,7 @@ function readStoredItems() {
       .filter((item) => item && Number.isInteger(Number(item.id)) && Number(item.id) > 0)
       .map((item) => ({ id: Number(item.id), model: String(item.model || `#${item.id}`) }))
       .slice(0, COMPARE_LIMIT);
-  } catch (error) {
+  } catch {
     return [];
   }
 }
@@ -31,7 +31,7 @@ export function CompareProvider({ children }) {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.compare, JSON.stringify(items));
-    } catch (error) {
+    } catch {
       // 隐私模式下写入失败可忽略
     }
   }, [items]);

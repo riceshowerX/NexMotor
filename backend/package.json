@@ -1,6 +1,6 @@
 {
   "name": "electric-motor-selector-backend",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "后端 API 服务 - 在线电机选型系统",
   "license": "MIT",
   "main": "src/server.js",
@@ -22,7 +22,7 @@
     "express-rate-limit": "^7.4.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
-    "sqlite3": "^5.1.7"
+    "sqlite3": "^6.0.1"
   },
   "devDependencies": {
     "nodemon": "^3.0.1",

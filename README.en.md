@@ -12,7 +12,7 @@ A motor catalogue you can filter, compare and inspect in 3D — instead of a 300
 ![React](https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge&logo=react)
 ![Vite](https://img.shields.io/badge/Vite-5-646CFF?style=for-the-badge&logo=vite)
 ![Three.js](https://img.shields.io/badge/Three.js-0.160-000000?style=for-the-badge&logo=three.js)
-![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?style=for-the-badge&logo=node.js)
+![Node.js](https://img.shields.io/badge/Node.js-20.19%2B-339933?style=for-the-badge&logo=node.js)
 
 [Quick start](#-quick-start) • [Features](#-features) • [Environment variables](#-environment-variables) • [API overview](#-api-overview) • [Project structure](#-project-structure) • [Commands](#-commands) • [License](#-license--copyright)
 
@@ -45,7 +45,7 @@ A motor catalogue you can filter, compare and inspect in 3D — instead of a 300
 | 3D | Three.js + @react-three/fiber + @react-three/drei (lazy-loaded) |
 | Routing / state | React Router 6 + Context API + custom hooks |
 | i18n | i18next + react-i18next |
-| Back end | Node.js 18+ + Express 4 |
+| Back end | Node.js 20.19+ + Express 4 |
 | Database | SQLite (raw SQL, fully parameterised, WAL mode) |
 | Security | helmet, CORS allow-list, express-rate-limit, bcryptjs, JWT |
 
@@ -53,7 +53,7 @@ A motor catalogue you can filter, compare and inspect in 3D — instead of a 300
 
 ### Requirements
 
-- Node.js ≥ 18.17 (20 LTS recommended)
+- Node.js ≥ 20.19 (Vite 8 requires 20.19+ / 22.12+; 22 LTS recommended)
 - npm ≥ 9
 
 ### Development (front end :3000 / back end :5000)

@@ -296,7 +296,6 @@ export default function MotorTable() {
         ),
       },
     ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [t, data, page]
   );
 

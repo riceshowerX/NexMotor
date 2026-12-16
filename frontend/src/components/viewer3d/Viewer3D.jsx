@@ -34,7 +34,7 @@ function detectWebGL() {
     const context =
       canvas.getContext('webgl2') || canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
     return Boolean(context);
-  } catch (error) {
+  } catch {
     return false;
   }
 }

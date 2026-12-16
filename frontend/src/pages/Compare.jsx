@@ -37,7 +37,7 @@ export default function Compare() {
   const [error, setError] = useState(null);
 
   // 分享链接 `?ids=1,2,3`：只在首次进入时灌入对比清单
-  const initialIds = useMemo(() => parseCompareIds(searchParams), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const initialIds = useMemo(() => parseCompareIds(searchParams), []);
   const hydratedRef = useRef(false);
   const idsKey = ids.join(',');
 
@@ -47,13 +47,11 @@ export default function Compare() {
     if (initialIds.length > 0 && initialIds.join(',') !== idsKey) {
       replaceAll(initialIds);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // 清单变化时回写 URL，保证地址栏随时可复制分享
   useEffect(() => {
     setSearchParams(idsKey ? { ids: idsKey } : {}, { replace: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [idsKey]);
 
   useEffect(() => {
@@ -94,7 +92,7 @@ export default function Compare() {
     try {
       await navigator.clipboard.writeText(url);
       message.success(t('compare.shareCopied'));
-    } catch (copyError) {
+    } catch {
       message.warning(t('compare.shareFailed', { url }));
     }
   };

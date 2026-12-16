@@ -43,7 +43,6 @@ export default function FilterPanel({ filters, onFilterChange, onReset, loading 
 
   // 首次渲染用调用方传入的状态（可能来自 URL），之后由表单自己维护；
   // 故意只取一次快照，filters 后续变化不应回灌表单（否则会把用户正在输入的值冲掉）
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   const initialValues = useMemo(() => filters || createInitialFilters(), []);
   const primaryDefs = useMemo(
     () => FILTER_DEFINITIONS.filter((def) => PRIMARY_FILTER_KEYS.includes(def.key)),

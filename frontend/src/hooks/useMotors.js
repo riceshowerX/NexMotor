@@ -95,8 +95,7 @@ export default function useMotors({ pageSize = 12, initialState = null } = {}) {
       active = false;
       controller.abort();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryKey, page, pageSize, reloadKey]);
+    }, [queryKey, page, pageSize, reloadKey]);
 
   const updateFilter = useCallback((key, value) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
