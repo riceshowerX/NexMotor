@@ -4,9 +4,9 @@
 
 # ⚙️ NexMotor
 
-**新一代在线电机选型平台**
+**在线电机选型平台**
 
-把繁琐的电机选型手册，变成真正好用的交互工具 —— 智能筛选、3D 可视化、中英双语、完整后台管理。
+把厚重的电机选型手册变成可筛选、可对比、可 3D 查看的网页工具。React + Vite 前端，Express + SQLite 后端，中英双语。
 
 ![License](https://img.shields.io/github/license/riceshowerX/NexMotor?style=for-the-badge&color=1d4ed8)
 ![React](https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge&logo=react)
@@ -14,11 +14,7 @@
 ![Three.js](https://img.shields.io/badge/Three.js-0.160-000000?style=for-the-badge&logo=three.js)
 ![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?style=for-the-badge&logo=node.js)
 
-[快速开始](#-快速开始) • [功能特性](#-功能特性) • [技术栈](#-技术栈) • [API 概览](#-api-概览) • [项目结构](#-项目结构) • [贡献指南](#-贡献指南) • [许可证](#-许可证与版权)
-
----
-
-**智能筛选 · 3D 可视化 · 中英文切换 · 全平台响应式 · 完整后台管理**
+[快速开始](#-快速开始) • [功能特性](#-功能特性) • [环境变量](#-环境变量) • [API 概览](#-api-概览) • [项目结构](#-项目结构) • [常用命令](#-常用命令) • [许可证](#-许可证与版权)
 
 </div>
 
@@ -28,108 +24,159 @@
 
 | 功能 | 说明 |
 | --- | --- |
-| 📊 **多维智能筛选** | 功率、电压、转速、机座号、效率、额定电流、功率因数、噪声等 16 项参数实时组合过滤，支持区间、模糊匹配与多字段排序 |
-| 🧊 **交互式 3D 查看器** | 基于 Three.js 的 3D 电机模型，支持旋转、缩放、剖面查看与部件高亮（演示模型） |
-| 🌐 **国际化支持** | 基于 i18next 的中英文无缝切换，语言偏好本地持久化，antd 组件语言自动联动 |
-| 📱 **全平台响应式** | 桌面端 / 平板 / 手机完美适配，移动端友好 |
-| 🛠 **企业级后台管理** | 完整的电机数据增删改查（CRUD），支持新增、编辑、删除与修改密码 |
-| 🔐 **JWT 安全认证** | 管理员专属后台，bcrypt 密码哈希存储 + Token 有效期控制 + 登录限流防护 |
+| 📊 **16 项条件筛选** | 功率/转速/电流区间、电压、机座号、效率下限、功率因数下限、噪声上限、极数、频率、防护等级、绝缘等级、安装方式、接法、型号与描述关键字。默认只展示 6 个常用项，其余收进「更多筛选」 |
+| 📄 **服务端分页与排序** | 默认每页 12 条（上限 100），7 种排序；排序附带 `id` 兜底，翻页不会因同值数据抖动重复或漏项 |
+| ⚖️ **参数对比** | 最多同时对比 3 台，关键参数逐行并排，功率/效率/功率因数/噪声等自动高亮更优值；选择结果存 localStorage，刷新不丢 |
+| 🧊 **3D 查看器** | Three.js + react-three-fiber，支持旋转、缩放、剖面与部件高亮。**先检测 WebGL**：不支持时展示可读降级页而不是白屏 |
+| 🌐 **中英双语** | i18next 驱动，语言偏好本地保存，antd 组件语言联动；`npm run check:i18n` 校验两套语言包键位一致 |
+| 🛠 **后台管理** | 电机增删改查 + CSV 导出（UTF-8 BOM，Excel 打开不乱码）+ CSV 批量导入（先校验预览再写库，逐行报错），修改密码后旧令牌立即失效 |
+| 🔗 **筛选可分享** | 筛选/排序/页码同步进 URL，复制链接即还原同一份筛选结果；列表页可直接导出「当前筛选 + 当前排序」的 CSV |
+| 🧩 **相关型号推荐** | 详情页按「同机座号优先、功率最接近」推荐 4 个同类型号，参数不清楚时先看兄弟规格 |
+| 🖨 **规格单打印** | 详情页一键打印（A4 排版、隐藏导航与按钮），浏览器"另存为 PDF"即可发给客户 |
+| 📤 **对比可分享** | `/compare?ids=1,4` 打开即还原同一组对比，一键复制分享链接 |
+| 🔐 **认证与限流** | JWT（HS256，显式算法白名单）+ 角色校验 + 令牌版本号吊销；登录失败按「IP + 账号」计数，成功即清零 |
 
 ## 🛠 技术栈
 
 | 层级 | 技术方案 |
 | --- | --- |
-| 前端框架 | React 18 + Vite 5 + JavaScript（JSX） |
-| UI 组件 | Ant Design 5 + Tailwind CSS 3 |
-| 3D 渲染 | Three.js + React Three Fiber + drei |
-| 路由 | React Router 6 |
-| 状态管理 | Context API + 自定义 Hooks |
+| 前端框架 | React 18 + Vite 5（JSX） |
+| UI | Ant Design 5 + Tailwind CSS 3 |
+| 3D | Three.js + @react-three/fiber + @react-three/drei（按需加载） |
+| 路由 / 状态 | React Router 6 + Context API + 自定义 Hooks |
 | 国际化 | i18next + react-i18next |
-| 后端 | Node.js + Express |
-| 数据库 | SQLite（原生 SQL，参数化查询） |
-| 安全认证 | JWT + bcrypt + helmet + 速率限制 |
+| 后端 | Node.js 18+ + Express 4 |
+| 数据库 | SQLite（原生 SQL，全部参数化查询，WAL 模式） |
+| 安全 | helmet、CORS 白名单、express-rate-limit、bcryptjs、JWT |
 
 ## 🚀 快速开始
 
 ### 环境要求
 
-- **Node.js ≥ 18**（推荐 20+）
-- npm ≥ 9（随 Node.js 附带）
+- Node.js ≥ 18.17（推荐 20 LTS）
+- npm ≥ 9
 
-### 安装与启动（约 3 分钟）
+### 开发模式（前端 3000 / 后端 5000）
 
 ```bash
-# 1. 克隆项目
-git clone https://github.com/riceshowerX/NexMotor.git
-cd NexMotor
-
-# 2. 启动后端（端口 5000）
 cd backend
 npm install
-cp .env.example .env    # 按需修改 JWT_SECRET 等配置
-npm start               # → http://localhost:5000
+cp .env.example .env          # 至少改掉 JWT_SECRET
+npm run dev                   # → http://localhost:5000
 
-# 3. 启动前端（另开终端，端口 3000）
-cd ../frontend
+# 另开终端
+cd frontend
 npm install
-npm run dev             # → http://localhost:3000
+npm run dev                   # → http://localhost:3000（/api 已代理到 5000）
 ```
+
+首次启动会用 `ADMIN_PASSWORD` 创建 `admin` 账号；该变量留空时，系统生成 16 位随机密码并**只在启动日志里打印一次**。
+
+### 生产模式（单进程同源，推荐）
+
+```bash
+cd frontend && npm run build          # 产物写入 frontend/dist
+cd ../backend
+NODE_ENV=production SERVE_STATIC=true node src/server.js
+# → 浏览器直接访问 http://<服务器>:5000，前端与 /api 同源，不需要 CORS
+```
+
+生产环境要点：
+
+1. `JWT_SECRET` 必须 ≥ 32 位随机串，否则进程拒绝启动并打印原因。
+2. 部署在 Nginx / Cloudflare 之后，务必设置 `TRUST_PROXY=1`（两层填 2），否则限流会把所有访客算成同一个 IP。
+3. TLS 建议在 Nginx/CDN 终止；也可配置 `SSL_KEY_PATH` / `SSL_CERT_PATH` 让 Node 直接监听 HTTPS。
+4. 忘记管理员密码：`npm run reset-password -- <新密码>`（会同时吊销旧令牌）。
 
 ### 登录后台
 
-- 管理员用户名：`admin`
-- 密码：**首次启动时自动生成**的随机密码，见后端启动日志
-- ⚠️ **登录后请立即修改默认密码**
+- 地址：`/login`，账号：`admin`
+- 密码：首次启动日志中的随机密码，或你设置的 `ADMIN_PASSWORD`
+- 登录后可在「修改密码」页更换；改密成功会强制重新登录（旧 JWT 立即失效）
 
-> 💡 前端开发服务器已配置 `/api` 代理至后端 `http://localhost:5000`，开发环境无需额外配置跨域。
+## 🔧 环境变量
+
+完整清单与注释见 [`backend/.env.example`](./backend/.env.example)。常用的几项：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PORT` | `5000` | 监听端口 |
+| `NODE_ENV` | `development` | `production` 时启用生产校验 |
+| `JWT_SECRET` | 无 | **必填**，≥ 32 位；缺失或仍是示例值会拒绝启动 |
+| `JWT_EXPIRES_IN` | `7d` | 令牌有效期（改密即刻吊销，不必等过期） |
+| `CORS_ORIGIN` | 本地开发地址 | 逗号分隔白名单；同源部署可留空 |
+| `TRUST_PROXY` | `0` | 反向代理层数，影响限流取到的客户端 IP |
+| `BODY_LIMIT` | `1mb` | JSON 请求体上限，超限返回 413 |
+| `API_RATE_MAX` | `600` | 每 IP / 15 分钟的接口请求上限 |
+| `LOGIN_FAIL_MAX` | `8` | 同一 IP + 账号的失败次数上限（只计失败） |
+| `ADMIN_PASSWORD` | 空 | 仅首次初始化使用，留空则随机生成并打印 |
+| `SERVE_STATIC` | `true` | 是否由本进程托管 `frontend/dist` |
+| `LOG_LEVEL` | `info` | `error` / `warn` / `info` / `debug` |
 
 ## 📡 API 概览
 
-### 接口列表
-
 | 方法 | 路径 | 说明 | 鉴权 |
 | --- | --- | --- | --- |
-| GET | `/health` | 健康检查 | 否 |
-| GET | `/api/motors` | 电机列表 + 多维筛选 | 否 |
-| GET | `/api/motors/:id` | 电机详情 | 否 |
-| POST | `/api/motors` | 新增电机 | ✅ |
-| PUT | `/api/motors/:id` | 更新电机 | ✅ |
-| DELETE | `/api/motors/:id` | 删除电机 | ✅ |
-| POST | `/api/auth/login` | 管理员登录 | 否 |
-| GET | `/api/auth/me` | 当前用户信息 | ✅ |
-| POST | `/api/auth/change-password` | 修改密码 | ✅ |
-| POST | `/api/auth/logout` | 退出登录 | ✅ |
+| GET | `/health` | 健康检查（含 uptime） | 否 |
+| GET | `/api/motors` | 列表：筛选 + 排序 + 分页 | 否 |
+| GET | `/api/motors/stats` | 聚合统计：总数、功率/转速区间、机座号数 | 否 |
+| GET | `/api/motors/export` | CSV 导出（沿用筛选与 `sortBy`，≤ 5000 行，公式已中和） | 否 |
+| GET | `/api/motors/:id` | 详情 | 否 |
+| GET | `/api/motors/:id/related` | 相关型号（同机座号优先、功率最接近，`limit` 1–8） | 否 |
+| POST | `/api/motors/import` | CSV 批量导入（`?dryRun=1` 只校验；单次 ≤ 2000 行；`text/csv` 或 JSON `{csv}`） | admin |
+| POST | `/api/motors` | 新增 | admin |
+| PUT | `/api/motors/:id` | 更新（字段传 `null` 表示清空） | admin |
+| DELETE | `/api/motors/:id` | 删除 | admin |
+| POST | `/api/auth/login` | 登录 | 否 |
+| GET | `/api/auth/me` | 当前用户 | ✅ |
+| POST | `/api/auth/change-password` | 修改密码（旧密码错误返回 400，不会踢登录） | ✅ |
+| POST | `/api/auth/logout` | 退出（客户端清 token） | ✅ |
 
-### 筛选参数（GET `/api/motors`）
+列表返回结构：
+
+```json
+{ "success": true, "data": [], "total": 6, "page": 1, "pageSize": 12, "pages": 1 }
+```
+
+筛选参数：
 
 | 类型 | 参数 |
 | --- | --- |
-| 精确匹配 | `voltage`、`frameSize`、`poles`、`ip`、`insulation`、`frequency`、`mounting`、`connection` |
-| 区间匹配 | `power_min/power_max`、`rpm_min/rpm_max`、`efficiency_min/efficiency_max`、`current_min/current_max`、`powerFactor_min`、`noise_max` |
-| 模糊搜索 | `model`、`description` |
-| 排序 | `sortBy`（如 `power_desc`、`rpm_asc`、`efficiency_desc`） |
+| 精确匹配 | `voltage`、`frameSize`、`poles`、`frequency`、`ip`、`insulation`、`mounting`、`connection` |
+| 区间匹配 | `power_min` / `power_max`、`rpm_min` / `rpm_max`、`current_min` / `current_max`、`efficiency_min`、`powerFactor_min`、`noise_max` |
+| 模糊搜索 | `model`、`description`（`%`、`_` 会被转义，不会退化成全表匹配） |
+| 排序 | `sortBy`：`model_asc`、`power_asc`、`power_desc`、`rpm_asc`、`rpm_desc`、`efficiency_desc`、`noise_asc` |
+
+错误响应统一为 `{ success: false, code, message, field? }`，`code` 可直接映射到前端 `errors.*` 文案（`VALIDATION_ERROR`、`DUPLICATE_MODEL`、`TOKEN_REVOKED`、`TOO_MANY_ATTEMPTS` 等）。
 
 ## 📁 项目结构
 
 ```
 NexMotor/
-├── backend/                # Node.js + Express + SQLite 后端
+├── backend/
 │   ├── src/
-│   │   ├── server.js       # 应用入口：CORS / HTTPS / 优雅关闭 / 全局异常处理
-│   │   ├── routes/         # 路由层（auth / motors）
-│   │   ├── controllers/    # 控制器层（参数校验 + 业务编排）
-│   │   ├── middleware/     # JWT 认证 + 登录限流
-│   │   └── models/         # 数据访问层（db / motorModel / user）
-│   └── test/               # 冒烟测试（node:test + supertest，13 项）
-└── frontend/               # Vite + React 前端
-    └── src/
-        ├── pages/          # 页面（首页 / 选型列表 / 详情 / 3D 查看器 / 登录 / 后台）
-        ├── components/     # 组件（布局 / 电机 / 3D 查看器 / 通用）
-        ├── api/            # axios 封装与拦截器
-        ├── context/        # AuthContext 登录态管理
-        ├── hooks/          # 自定义 Hooks（useMotors 等）
-        ├── i18n/           # 中英文翻译资源
-        └── utils/          # 常量与格式化工具
+│   │   ├── server.js            # 入口：helmet / compression / 限流 / 静态托管 / 优雅关闭
+│   │   ├── config.js            # 环境变量集中读取 + 启动前校验
+│   │   ├── routes/              # authRoutes / motorRoutes
+│   │   ├── controllers/         # 参数校验 + 业务编排
+│   │   ├── middleware/          # JWT 认证与角色、限流与登录失败守卫
+│   │   ├── models/              # db（建表/迁移/种子数据）、motorModel、user
+│   │   └── utils/               # validation / csv / logger
+│   ├── scripts/reset-admin-password.js
+│   ├── test/api.test.js         # 31 个用例（node:test + supertest）
+│   └── .env.example
+├── frontend/
+│   ├── src/
+│   │   ├── pages/               # 首页 / 目录 / 详情 / 对比 / 3D / 登录 / 后台 / 关于
+│   │   ├── components/          # 布局、电机卡片与表格、筛选面板、3D 查看器
+│   │   ├── api/                 # axios 封装（401 统一登出，但登录接口除外）
+│   │   ├── context/             # AuthContext / CompareContext
+│   │   ├── hooks/useMotors.js   # 防抖 + 分页 + 竞态取消
+│   │   └── i18n/                # zh / en 语言包
+│   ├── scripts/check-i18n.mjs   # 语言包键位一致性校验
+│   └── vite.config.js           # 代码分割 + 开发代理
+├── docs/                        # 架构说明、审查与修复记录
+└── LICENSE
 ```
 
 ## 💻 常用命令
@@ -137,52 +184,49 @@ NexMotor/
 ```bash
 # ── 后端 ─────────────────────────────
 cd backend
-npm start        # 启动生产服务（:5000）
-npm run dev      # 开发模式（nodemon 热重载）
-npm test         # 运行冒烟测试
+npm start              # 启动服务
+npm run dev            # nodemon 热重载
+npm test               # 31 个接口用例（约 1.4s）
+npm run reset-password -- <新密码>
 
 # ── 前端 ─────────────────────────────
 cd frontend
-npm run dev      # 启动开发服务器（:3000）
-npm run build    # 生产构建（输出 dist/）
+npm run dev            # 开发服务器 :3000
+npm run build          # 生产构建 → dist/
+npm run lint           # ESLint（0 error / 0 warning 才算通过）
+npm run check:i18n     # 中英语言包键位一致性
 ```
+
+## 📦 构建产物
+
+最近一次 `npm run build` 实测（Vite 5，gzip 后）：
+
+| 资源 | 体积（gzip） | 加载时机 |
+| --- | --- | --- |
+| 入口 + React + antd 运行时分包（含 CSS） | ≈ 393 KB | 首屏 |
+| 路由页面分包（首页/目录/详情/对比/后台等） | 各 0.5–3.2 KB | 进入对应路由 |
+| 3D 查看器（含 three.js） | ≈ 219 KB | 仅 `/viewer/:id` |
+
+3D 运行时不再进入首屏预加载列表，首页只下载必要的 React/antd 分包。
 
 ## 🤝 贡献指南
 
-欢迎通过以下方式参与本项目：
-
-1. **报告问题**：[GitHub Issues](https://github.com/riceshowerX/NexMotor/issues) —— 提交 Bug、功能建议或文档改进
-2. **提交代码**：[Pull Requests](https://github.com/riceshowerX/NexMotor/pulls) —— Fork 后修改，提交前请确保：
-   - 后端改动通过 `npm test`
-   - 前端改动通过 `npm run build`
-   - 保持代码风格与现有代码一致
+1. **报告问题**：[GitHub Issues](https://github.com/riceshowerX/NexMotor/issues)
+2. **提交代码**：[Pull Requests](https://github.com/riceshowerX/NexMotor/pulls)，提交前请确认：
+   - `cd backend && npm test` 全部通过
+   - `cd frontend && npm run lint && npm run check:i18n` 无报错
+   - `cd frontend && npm run build` 成功
 
 ## ⚠️ 免责声明
 
-- 本项目为个人业余时间独立开发与维护的开源作品，**所有电机参数、3D 模型与图片仅为演示用途，不代表任何真实产品的性能或技术指标**。
-- 项目功能已达到可完整运行状态，但仍处于持续迭代阶段，可能存在未发现的缺陷。
-- 安全机制为学习级实现，**生产环境部署前请自行完成完整的安全加固、性能压测与合规评估**。
-- 本项目按「原样」（AS IS）提供，**不附带任何明示或默示的担保**。作者对因直接或间接使用本项目导致的任何后果（包括但不限于数据丢失、业务损失、法律风险）不承担责任。
-- 欢迎学习、参考、Fork 或在此基础上进行企业内部部署与二次开发。
+- 种子数据（6 台 Y 系列电机）与 3D 模型均为演示用途，**不代表任何真实产品的参数或外观**；上线前请替换为你自己的数据。
+- 这是个人项目：功能完整可运行，但没有经过大规模并发压测，也没有做过合规审计，生产部署请自行评估。
+- 按「原样」（AS IS）提供，不附带任何明示或默示担保。
 
 ## 📄 许可证与版权
 
-本项目采用 [MIT License](LICENSE) 开源，允许**自由使用、修改、分发与商用**，仅需保留版权声明与许可证文本。
+[MIT License](./LICENSE)，允许自由使用、修改、分发与商用，保留版权声明与许可证文本即可。
 
 **Copyright © 2026 riceshowerX**
 
-### 商标声明
-
-本项目为独立开源作品，与任何品牌无隶属、赞助或背书关系。文档中提及的 React、Vite、Three.js、Ant Design、Tailwind CSS、i18next、Node.js、Express、SQLite 等名称均为其各自所有者的商标或注册商标，仅用于技术描述之目的。
-
----
-
-<div align="center">
-
-**一个人也可以把事情做到极致**
-
-NexMotor —— 由兴趣驱动，追求极致的个人全栈作品
-
-[⭐ 觉得不错就给个 Star 吧](https://github.com/riceshowerX/NexMotor)
-
-</div>
+文档中出现的 React、Vite、Three.js、Ant Design、Tailwind CSS、i18next、Node.js、Express、SQLite 等名称均为其各自所有者的商标或注册商标，仅用于技术描述。

@@ -1,195 +1,228 @@
-// server.js（修复版：CORS 白名单 / HTTPS 二选一 / helmet / 优雅关闭）
+// server.js —— HTTP 服务装配
+// 改进点：统一错误码、请求日志、压缩、静态托管前端、限流、可配置信任代理、优雅关闭。
+const path = require('path');
+const fs = require('fs');
+const http = require('http');
+const https = require('https');
+const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const dotenv = require('dotenv');
-const https = require('https');
-const fs = require('fs');
-const path = require('path');
+const compression = require('compression');
 
+const config = require('./config');
+const logger = require('./utils/logger');
 const { initializeDatabase, closeDatabase } = require('./models/db');
 const authRoutes = require('./routes/authRoutes');
 const motorRoutes = require('./routes/motorRoutes');
-
-// ==================== 加载配置 ====================
-dotenv.config();
+const { apiLimiter } = require('./middleware/rateLimit');
 
 const app = express();
-const PORT = process.env.PORT || 5000;
-const NODE_ENV = process.env.NODE_ENV || 'development';
 
-// ==================== 安全检查：JWT_SECRET 必须强密钥 ====================
-if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32 || /your-secret-key/i.test(process.env.JWT_SECRET)) {
-  console.error('【致命错误】JWT_SECRET 未正确配置！');
-  console.error('请在 .env 文件中设置一个至少 32 位的强随机密钥！');
-  console.error('示例：JWT_SECRET=x7kP9mN3qR8vT2wY5zA1cD4fG6hJ9lO0pQ2sU5vX8yZ1B3nM6jL9kI');
-  process.exit(1);
+// 反向代理信任层数：部署在 Nginx / Cloudflare 之后务必设置 TRUST_PROXY，
+// 否则 req.ip 全部是代理地址，限流会退化为全局计数。
+if (config.trustProxy > 0) {
+  app.set('trust proxy', config.trustProxy);
 }
+app.disable('x-powered-by');
 
-// ==================== CORS 配置 ====================
-// 本项目 token 走 Authorization 头，不需要 credentials（cookie），因此移除 credentials:true
-// 开发环境允许前端常用端口；生产环境读取 CORS_ORIGIN（逗号分隔白名单）
-// P2-2 修复：CORS_ORIGIN 缺失或仍为占位符（如 yourdomain.com）时回退到开发白名单，
-// 避免本地以 production 启动时浏览器带 Origin 请求被 403 拦截。
-function buildCorsOrigins() {
-  const raw = process.env.CORS_ORIGIN;
-  const hasRealOrigin = raw && !/yourdomain\.com/i.test(raw);
-  if (hasRealOrigin) {
-    return raw.split(',').map((s) => s.trim()).filter(Boolean);
-  }
-  if (hasRealOrigin === false && NODE_ENV === 'production') {
-    // 生产环境配置了占位符视为未配置
-    console.warn('【警告】CORS_ORIGIN 未配置或仍为占位符，已回退到开发白名单！生产部署请务必设置真实域名。');
-  }
-  return ['http://localhost:3000', 'http://localhost:5173'];
-}
+app.use(
+  helmet({
+    // 本服务主要输出 JSON 与静态资源；CSP 由网关/CDN 统一收敛，避免误伤内联样式
+    contentSecurityPolicy: false,
+    crossOriginEmbedderPolicy: false,
+  })
+);
+app.use(compression());
 
-const allowedOrigins = buildCorsOrigins();
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin) return callback(null, true); // curl / 同源 / 服务端调用
+      if (config.corsOrigins.includes(origin)) return callback(null, true);
+      logger.debug('CORS 拒绝来源', { origin });
+      return callback(null, false); // 不返回 CORS 头，浏览器侧拦截即可
+    },
+    credentials: false,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    maxAge: 86400,
+  })
+);
 
-app.use(cors({
-  origin(origin, callback) {
-    // 无 Origin 的请求（同源/curl/服务器间调用）直接放行
-    if (!origin) return callback(null, true);
-    if (allowedOrigins.length === 0 || allowedOrigins.includes(origin)) {
-      return callback(null, true);
-    }
-    return callback(new Error('CORS 策略禁止该来源访问'));
-  },
-}));
+// 请求日志（带 requestId，便于串联排查）
+app.use((req, res, next) => {
+  req.id = crypto.randomBytes(6).toString('hex');
+  res.setHeader('X-Request-Id', req.id);
+  const start = process.hrtime.bigint();
+  res.on('finish', () => {
+    if (config.isTest) return;
+    const costMs = Number(process.hrtime.bigint() - start) / 1e6;
+    const line = {
+      requestId: req.id,
+      method: req.method,
+      url: req.originalUrl,
+      status: res.statusCode,
+      ms: Math.round(costMs),
+      ip: req.ip,
+    };
+    if (res.statusCode >= 500) logger.error('请求异常', line);
+    else if (res.statusCode >= 400) logger.warn('请求失败', line);
+    else logger.debug('请求完成', line);
+  });
+  next();
+});
 
-// ==================== 安全中间件 ====================
-app.use(helmet());
+app.use(express.json({ limit: config.bodyLimit }));
 
-app.use(express.json({ limit: '10mb' })); // 防止大文件攻击
-app.use(express.urlencoded({ extended: true }));
+app.get('/health', (req, res) => {
+  res.json({
+    success: true,
+    status: 'ok',
+    uptime: Math.round(process.uptime()),
+    ...(config.isProd ? {} : { env: config.env }),
+  });
+});
 
-// ==================== 路由 ====================
+app.use('/api', apiLimiter);
 app.use('/api/auth', authRoutes);
 app.use('/api/motors', motorRoutes);
 
-// 健康检查
-app.get('/health', (req, res) => {
-  res.status(200).json({
-    status: 'ok',
-    message: '服务器运行正常',
-    timestamp: new Date().toISOString(),
-    env: NODE_ENV,
+// 前端构建产物（同域部署时免 Nginx）
+const distDir = path.resolve(__dirname, '../../frontend/dist');
+const hasDist = config.serveStatic && fs.existsSync(path.join(distDir, 'index.html'));
+if (hasDist) {
+  app.use('/assets', express.static(path.join(distDir, 'assets'), { maxAge: '365d', immutable: true }));
+  app.use(
+    express.static(distDir, {
+      index: false,
+      maxAge: '1h',
+      setHeaders(res, filePath) {
+        if (filePath.endsWith('index.html')) res.setHeader('Cache-Control', 'no-cache');
+      },
+    })
+  );
+  logger.info('已开启前端静态资源托管', { distDir });
+} else if (config.serveStatic) {
+  logger.info('未找到 frontend/dist，跳过静态托管（开发环境由 Vite 提供页面）');
+}
+
+// API 404（JSON）
+app.use('/api', (req, res) => {
+  res.status(404).json({ success: false, code: 'NOT_FOUND', message: '接口不存在' });
+});
+
+// SPA 前端路由回退：非 /api 的 GET 一律返回 index.html
+if (hasDist) {
+  app.get(/^\/(?!api(\/|$)).*/, (req, res, next) => {
+    res.sendFile(path.join(distDir, 'index.html'), (err) => (err ? next(err) : undefined));
   });
+}
+
+app.use((req, res) => {
+  res.status(404).json({ success: false, code: 'NOT_FOUND', message: '接口不存在' });
 });
 
-// 404 处理
-app.use('*', (req, res) => {
-  res.status(404).json({ success: false, message: '接口不存在' });
-});
-
-// ==================== 全局错误处理 ====================
+// 统一错误处理：把底层解析错误翻译成明确的业务错误码，不泄漏堆栈
 app.use((err, req, res, next) => {
-  // CORS 拒绝产生的错误走这里
-  if (err && err.message && err.message.startsWith('CORS')) {
-    return res.status(403).json({ success: false, message: err.message });
+  if (res.headersSent) return next(err);
+
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ success: false, code: 'INVALID_JSON', message: '请求体不是合法的 JSON' });
+  }
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ success: false, code: 'PAYLOAD_TOO_LARGE', message: '请求体过大' });
   }
 
-  console.error('未捕获错误:', err);
-
-  const statusCode = err.statusCode || 500;
-  const message = err.message || '服务器内部错误';
-
-  res.status(statusCode).json({
-    success: false,
-    message,
-    // 仅开发环境返回详细错误
-    ...(NODE_ENV === 'development' && { stack: err.stack }),
-  });
+  logger.error('未捕获异常', { requestId: req.id, url: req.originalUrl, error: err.stack || err.message });
+  return res.status(500).json({ success: false, code: 'INTERNAL_ERROR', message: '服务器内部错误' });
 });
 
-// ==================== 启动服务器 ====================
-let server = null;
+// ==================== 启动 / 关闭 ====================
+function createHttpServer() {
+  if (config.sslKeyPath && config.sslCertPath) {
+    try {
+      const options = {
+        key: fs.readFileSync(config.sslKeyPath),
+        cert: fs.readFileSync(config.sslCertPath),
+      };
+      logger.info('已加载 HTTPS 证书');
+      return { server: https.createServer(options, app), protocol: 'https' };
+    } catch (error) {
+      logger.error('HTTPS 证书读取失败，服务未启动', error.message);
+      throw error;
+    }
+  }
+  if (config.isProd) {
+    logger.warn('生产环境未配置 SSL_KEY_PATH / SSL_CERT_PATH，当前以 HTTP 启动；请在前面挂载 Nginx 或 CDN 终止 TLS');
+  }
+  return { server: http.createServer(app), protocol: 'http' };
+}
 
 async function startServer() {
-  try {
-    await initializeDatabase();
-    console.log('✓ 数据库初始化成功');
-
-    // 生产环境且证书存在 → 仅启动 HTTPS(443)；否则 → 仅启动 HTTP(PORT)。二选一，绝不双监听。
-    const useHttps = NODE_ENV === 'production';
-    const sslPath = path.resolve(__dirname, 'ssl');
-    const hasCert = fs.existsSync(path.join(sslPath, 'privkey.pem')) && fs.existsSync(path.join(sslPath, 'fullchain.pem'));
-
-    if (useHttps && hasCert) {
-      const privateKey = fs.readFileSync(path.join(sslPath, 'privkey.pem'), 'utf8');
-      const certificate = fs.readFileSync(path.join(sslPath, 'fullchain.pem'), 'utf8');
-      const credentials = { key: privateKey, cert: certificate };
-
-      server = https.createServer(credentials, app);
-      server.listen(443, () => {
-        console.log('✓ HTTPS 服务器运行在 https://yourdomain.com');
-        console.log('健康检查: https://yourdomain.com/health');
-        console.log('登录接口: POST https://yourdomain.com/api/auth/login');
-        console.log('电机列表: GET https://yourdomain.com/api/motors');
-      });
-    } else {
-      server = app.listen(PORT, '0.0.0.0', () => {
-        console.log(`✓ HTTP 服务器运行在 http://localhost:${PORT}`);
-        console.log(`健康检查: http://localhost:${PORT}/health`);
-        console.log(`登录接口: POST http://localhost:${PORT}/api/auth/login`);
-        console.log(`电机列表: GET http://localhost:${PORT}/api/motors`);
-        if (NODE_ENV === 'development') {
-          console.log('开发模式已启用');
-        }
-      });
-    }
-  } catch (error) {
-    console.error('✗ 服务器启动失败:', error);
-    await closeDatabase();
+  const configErrors = config.validateConfig();
+  if (configErrors.length > 0) {
+    configErrors.forEach((message) => logger.error(`配置错误：${message}`));
     process.exit(1);
   }
+
+  await initializeDatabase();
+  const { server, protocol } = createHttpServer();
+
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(config.port, () => {
+      server.removeListener('error', reject);
+      logger.info(`服务已启动：${protocol}://localhost:${config.port}（${config.env}）`);
+      resolve();
+    });
+  });
+
+  const shutdown = (signal) => {
+    logger.info(`收到 ${signal}，开始优雅关闭`);
+    const timer = setTimeout(() => {
+      logger.warn('关闭超时，强制退出');
+      process.exit(1);
+    }, 10000);
+    timer.unref();
+
+    server.close(async () => {
+      try {
+        await closeDatabase();
+      } catch (error) {
+        logger.error('关闭数据库失败', error);
+      }
+      logger.info('进程已退出');
+      process.exit(0);
+    });
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+
+  process.on('uncaughtException', (error) => {
+    logger.error('uncaughtException', error);
+    process.exit(1);
+  });
+  process.on('unhandledRejection', (reason) => {
+    logger.error('unhandledRejection', reason);
+    process.exit(1);
+  });
+
+  return server;
 }
 
-// ==================== 优雅关闭 ====================
-async function gracefulShutdown() {
-  console.log('\n收到关闭信号，正在优雅关闭...');
-  try {
-    if (server) {
-      await new Promise((resolve, reject) => {
-        server.close((err) => (err ? reject(err) : resolve()));
-      });
-    }
-    // closeDatabase 现返回 Promise，真正等待数据库关闭
-    await closeDatabase();
-    console.log('服务器已安全关闭');
-    process.exit(0);
-  } catch (error) {
-    console.error('优雅关闭出错:', error);
-    process.exit(1);
-  }
-}
-
-process.on('SIGTERM', gracefulShutdown);
-process.on('SIGINT', gracefulShutdown);
-
-// ==================== 全局异常捕获 ====================
-process.on('uncaughtException', async (error) => {
-  console.error('未捕获的异常:', error);
-  try {
-    await closeDatabase();
-  } finally {
-    process.exit(1);
-  }
-});
-
-process.on('unhandledRejection', async (reason) => {
-  console.error('未处理的 Promise 拒绝:', reason);
-  try {
-    await closeDatabase();
-  } finally {
-    process.exit(1);
-  }
-});
-
-// ==================== 启动 ====================
-// 仅当作为主模块直接运行时启动服务（测试中 require 时导出 app 供 supertest 使用）
 if (require.main === module) {
-  startServer();
+  startServer().catch((error) => {
+    if (error && error.code === 'EADDRINUSE') {
+      logger.error(`端口 ${config.port} 已被占用，请修改 PORT 或释放端口`);
+    } else if (error && error.code === 'EACCES') {
+      logger.error(`没有权限监听端口 ${config.port}（1024 以下端口需要 root 或 setcap）`);
+    } else {
+      logger.error('服务启动失败', error);
+    }
+    process.exit(1);
+  });
 }
 
 module.exports = { app, startServer };

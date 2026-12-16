@@ -1,108 +1,141 @@
 /**
  * pages/Home.jsx
- * 首页：Hero + 核心特性 + 快速入口
+ * 首页：Hero + 实时统计（来自接口）+ 核心特性
  */
-import { Link } from 'react-router-dom';
-import { Button, Card, Row, Col, Statistic } from 'antd';
+import { useEffect, useState } from 'react';
+import { Button, Card, Col, Row, Skeleton, Statistic, Tag } from 'antd';
 import {
-  FilterOutlined,
-  EyeOutlined,
-  GlobalOutlined,
-  SafetyOutlined,
+  AppstoreOutlined,
   ArrowRightOutlined,
+  BlockOutlined,
+  GlobalOutlined,
+  SettingOutlined,
+  SwapOutlined,
   ThunderboltFilled,
 } from '@ant-design/icons';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import PageMeta from '../components/common/PageMeta';
+import { fetchMotorStats } from '../api/motors';
+import { FILTER_DEFINITIONS } from '../utils/constants';
+import { formatNumber } from '../utils/format';
 
 const FEATURES = [
-  { key: 'filter', icon: <FilterOutlined />, color: '#2563eb' },
-  { key: 'view3d', icon: <EyeOutlined />, color: '#7c3aed' },
-  { key: 'i18n', icon: <GlobalOutlined />, color: '#059669' },
-  { key: 'admin', icon: <SafetyOutlined />, color: '#ea580c' },
+  { key: 'filter', icon: <AppstoreOutlined />, color: 'bg-blue-50 text-blue-600' },
+  { key: 'compare', icon: <SwapOutlined />, color: 'bg-emerald-50 text-emerald-600' },
+  { key: 'view3d', icon: <BlockOutlined />, color: 'bg-violet-50 text-violet-600' },
+  { key: 'i18n', icon: <GlobalOutlined />, color: 'bg-amber-50 text-amber-600' },
+  { key: 'admin', icon: <SettingOutlined />, color: 'bg-rose-50 text-rose-600' },
 ];
 
 export default function Home() {
   const { t } = useTranslation();
+  const [stats, setStats] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    fetchMotorStats()
+      .then((res) => {
+        if (!active) return;
+        setStats(res.data || { total: 0, powerMin: null, powerMax: null });
+      })
+      .catch(() => {
+        // 统计失败不影响首页其余内容，展示占位而不是编造数字
+        if (active) setStats({ total: null, powerMin: null, powerMax: null });
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const powerRange =
+    stats && stats.powerMin !== null && stats.powerMax !== null
+      ? `${formatNumber(stats.powerMin)}–${formatNumber(stats.powerMax)} kW`
+      : '—';
 
   return (
     <div>
+      <PageMeta title={t('common.nav.home')} />
+
       {/* Hero */}
-      <section className="relative overflow-hidden bg-gradient-to-br from-primary-700 via-primary-600 to-blue-800 py-20 md:py-28">
-        <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-white/10 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-32 -left-16 h-80 w-80 rounded-full bg-blue-400/20 blur-3xl" />
-        <div className="relative mx-auto max-w-7xl px-4 text-center md:px-8">
-          <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-white/15 backdrop-blur animate-scale-in">
-            <ThunderboltFilled className="text-3xl text-yellow-300" />
-          </div>
-          <h1 className="mx-auto max-w-3xl text-3xl font-bold leading-tight text-white md:text-5xl animate-slide-up">
+      <section className="relative overflow-hidden bg-gradient-to-br from-blue-600 via-blue-500 to-indigo-600">
+        <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-white/10" />
+        <div className="pointer-events-none absolute -bottom-32 left-1/3 h-80 w-80 rounded-full bg-white/5" />
+        <div className="relative mx-auto max-w-7xl px-4 py-20 md:px-8 md:py-28">
+          <Tag color="rgba(255,255,255,0.18)" className="!border-white/30 !text-white">
+            <ThunderboltFilled className="mr-1" />
+            NexMotor
+          </Tag>
+          <h1 className="mt-4 max-w-3xl text-3xl font-bold leading-tight text-white md:text-5xl">
             {t('home.hero.title')}
           </h1>
-          <p className="mx-auto mt-5 max-w-2xl text-base text-blue-100 md:text-lg animate-fade-in">
+          <p className="mt-4 max-w-2xl text-base leading-relaxed text-blue-50 md:text-lg">
             {t('home.hero.subtitle')}
           </p>
-          <div className="mt-8 flex flex-wrap items-center justify-center gap-4 animate-fade-in">
+          <div className="mt-8 flex flex-wrap gap-3">
             <Link to="/catalog">
-              <Button type="primary" size="large" className="!bg-white !text-primary-700 hover:!bg-blue-50" icon={<ArrowRightOutlined />}>
+              <Button size="large" type="default" className="!font-medium">
                 {t('home.hero.cta.catalog')}
+                <ArrowRightOutlined />
               </Button>
             </Link>
-            <Link to="/about">
-              <Button size="large" ghost>
-                {t('home.hero.cta.about')}
+            <Link to="/compare">
+              <Button size="large" ghost className="!border-white/60 !text-white">
+                {t('home.hero.cta.compare')}
               </Button>
             </Link>
           </div>
         </div>
       </section>
 
-      {/* 特性 */}
+      {/* 实时统计 */}
+      <section className="mx-auto -mt-10 max-w-6xl px-4 md:px-8">
+        <Card className="shadow-lg shadow-blue-100/60">
+          {loading ? (
+            <Skeleton active paragraph={{ rows: 1 }} />
+          ) : (
+            <Row gutter={[24, 16]}>
+              <Col xs={12} md={6}>
+                <Statistic title={t('home.stats.motors')} value={stats?.total ?? 0} />
+              </Col>
+              <Col xs={12} md={6}>
+                <Statistic title={t('home.stats.filters')} value={FILTER_DEFINITIONS.length} />
+              </Col>
+              <Col xs={12} md={6}>
+                <Statistic title={t('home.stats.power')} value={powerRange} valueStyle={{ fontSize: 22 }} />
+              </Col>
+              <Col xs={12} md={6}>
+                <Statistic title={t('home.stats.languages')} value={t('home.stats.languageValue')} />
+              </Col>
+            </Row>
+          )}
+        </Card>
+      </section>
+
+      {/* 核心特性 */}
       <section className="mx-auto max-w-7xl px-4 py-16 md:px-8">
-        <h2 className="mb-10 text-center text-2xl font-bold text-gray-900 md:text-3xl">
-          {t('home.features.title')}
-        </h2>
-        <Row gutter={[24, 24]}>
+        <h2 className="text-2xl font-semibold text-gray-900">{t('home.features.title')}</h2>
+        <Row gutter={[16, 16]} className="mt-6">
           {FEATURES.map((feature) => (
-            <Col xs={24} sm={12} lg={6} key={feature.key}>
-              <Card hoverable className="h-full !rounded-2xl text-center shadow-sm transition-shadow hover:shadow-md">
-                <div
-                  className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-xl text-2xl text-white"
-                  style={{ backgroundColor: feature.color }}
-                >
+            <Col key={feature.key} xs={24} sm={12} lg={8}>
+              <Card className="h-full" hoverable>
+                <div className={`mb-3 flex h-10 w-10 items-center justify-center rounded-lg text-lg ${feature.color}`}>
                   {feature.icon}
                 </div>
-                <div className="text-lg font-semibold text-gray-900">
-                  {t(`home.features.${feature.key}.title`)}
-                </div>
-                <p className="mt-2 text-sm leading-relaxed text-gray-500">
-                  {t(`home.features.${feature.key}.desc`)}
+                <h3 className="text-base font-semibold text-gray-900">{t(`home.features.${feature.key}.title`)}</h3>
+                <p className="mt-1 text-sm leading-relaxed text-gray-500">
+                  {t(`home.features.${feature.key}.desc`, {
+                    count: feature.key === 'filter' ? FILTER_DEFINITIONS.length : undefined,
+                  })}
                 </p>
               </Card>
             </Col>
           ))}
-        </Row>
-
-        {/* 数据统计 */}
-        <Row gutter={[16, 16]} className="mt-14">
-          <Col xs={12} md={6}>
-            <Card className="!rounded-2xl text-center">
-              <Statistic title={t('home.stats.motors')} value={16} suffix="+" />
-            </Card>
-          </Col>
-          <Col xs={12} md={6}>
-            <Card className="!rounded-2xl text-center">
-              <Statistic title={t('home.stats.filters')} value={16} />
-            </Card>
-          </Col>
-          <Col xs={12} md={6}>
-            <Card className="!rounded-2xl text-center">
-              <Statistic title={t('home.stats.view3d')} value={1} />
-            </Card>
-          </Col>
-          <Col xs={12} md={6}>
-            <Card className="!rounded-2xl text-center">
-              <Statistic title={t('home.stats.languages')} value={2} />
-            </Card>
-          </Col>
         </Row>
       </section>
     </div>

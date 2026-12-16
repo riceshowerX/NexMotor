@@ -1,291 +1,377 @@
-// controllers/motorController.js（修复版：校验抽离 / 非法参数 400 / UNIQUE code / id 校验）
+// controllers/motorController.js —— 电机 CRUD / 筛选 / 导出
 const motorModel = require('../models/motorModel');
+const { validateMotorPayload, parseFilterQuery, parsePagination } = require('../utils/validation');
+const { toCsv, parseCsv } = require('../utils/csv');
+const logger = require('../utils/logger');
 
-// 所有数字字段（用于 add/update 校验）
-const NUMBER_FIELDS = ['power', 'voltage', 'rpm', 'efficiency', 'current', 'powerFactor', 'frequency', 'poles', 'weight', 'lockedRotorTorque', 'maxTorque', 'startingCurrent', 'noise'];
+const fail = (res, status, code, message, field) =>
+  res.status(status).json({ success: false, code, message, ...(field ? { field } : {}) });
 
-/**
- * 模块内私有函数：解析并校验电机输入（addMotor/updateMotor 共用）
- * @param {object} data 请求体
- * @param {object} options { partial: boolean } partial=true 表示部分更新（可选字段跳过）
- * @returns {{ ok: true, value: object } | { ok: false, error: string }}
- */
-function parseAndValidateMotorInput(data, { partial = false } = {}) {
-  const motorData = { ...data };
+function parseId(raw) {
+  const id = Number(raw);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  return id;
+}
 
-  // 必填字段校验（仅新增时）
-  if (!partial) {
-    const required = ['model', 'frameSize', 'power', 'voltage', 'rpm'];
-    for (const field of required) {
-      if (data[field] === undefined || data[field] === '') {
-        return { ok: false, error: `缺少必填字段: ${field}` };
-      }
+/** GET /api/motors —— 筛选 + 排序 + 可选分页 */
+const getMotors = async (req, res) => {
+  try {
+    const parsedFilters = parseFilterQuery(req.query);
+    if (!parsedFilters.ok) {
+      return fail(res, 400, parsedFilters.code, parsedFilters.message, parsedFilters.field);
     }
+
+    const pagination = parsePagination(req.query, { defaultSize: 12, maxSize: 100 });
+    if (pagination.error) {
+      return fail(res, 400, pagination.error.code, pagination.error.message, pagination.error.field);
+    }
+
+    const filters = parsedFilters.filters;
+    const total = await motorModel.countMotors(filters);
+
+    if (!pagination.paged) {
+      const data = await motorModel.filterMotors(filters);
+      return res.json({ success: true, data, total, page: 1, pageSize: total || 0, pages: 1 });
+    }
+
+    const offset = (pagination.page - 1) * pagination.pageSize;
+    const data = await motorModel.filterMotors(filters, { limit: pagination.pageSize, offset });
+    return res.json({
+      success: true,
+      data,
+      total,
+      page: pagination.page,
+      pageSize: pagination.pageSize,
+      pages: Math.max(1, Math.ceil(total / pagination.pageSize)),
+    });
+  } catch (error) {
+    logger.error('获取电机列表失败', error);
+    return fail(res, 500, 'INTERNAL_ERROR', '服务器内部错误');
+  }
+};
+
+/** GET /api/motors/:id */
+const getMotorById = async (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return fail(res, 400, 'INVALID_ID', '无效的电机 ID');
+
+  try {
+    const motor = await motorModel.getMotorById(id);
+    if (!motor) return fail(res, 404, 'NOT_FOUND', '电机不存在');
+    return res.json({ success: true, data: motor });
+  } catch (error) {
+    logger.error('获取电机详情失败', error);
+    return fail(res, 500, 'INTERNAL_ERROR', '服务器内部错误');
+  }
+};
+
+/** POST /api/motors */
+const addMotor = async (req, res) => {
+  const parsed = validateMotorPayload(req.body, { partial: false });
+  if (!parsed.ok) {
+    return fail(res, 400, parsed.code, parsed.message, parsed.field);
   }
 
-  // 数字字段转换与范围验证
-  for (const field of NUMBER_FIELDS) {
-    // 跳过 undefined 和空字符串
-    if (data[field] === undefined || data[field] === '') {
-      if (!partial) {
-        motorData[field] = null;
-      }
-      continue;
+  try {
+    const created = await motorModel.createMotor(parsed.value);
+    return res.status(201).json({
+      success: true,
+      message: '电机添加成功',
+      data: created,
+    });
+  } catch (error) {
+    if (String(error.code).startsWith('SQLITE_CONSTRAINT')) {
+      return fail(res, 409, 'DUPLICATE_MODEL', '该型号已存在，请使用不同的型号');
     }
+    logger.error('添加电机失败', error);
+    return fail(res, 500, 'INTERNAL_ERROR', '添加失败');
+  }
+};
 
-    const value = Number(data[field]);
-    if (isNaN(value)) {
-      return { ok: false, error: `${field}必须是数字` };
-    }
+/** PUT /api/motors/:id */
+const updateMotor = async (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return fail(res, 400, 'INVALID_ID', '无效的电机 ID');
 
-    // 特定字段范围验证
-    switch (field) {
-      case 'power':
-      case 'voltage':
-      case 'rpm':
-        // 这些字段必须是正数
-        if (value <= 0) {
-          return { ok: false, error: `${field}必须是正数` };
-        }
-        break;
-      case 'frequency':
-      case 'poles':
-        // 这些字段可以是0或正数
-        if (value < 0) {
-          return { ok: false, error: `${field}不能为负数` };
-        }
-        break;
-      case 'efficiency':
-        if (value < 0 || value > 100) {
-          return { ok: false, error: '效率必须在0-100之间' };
-        }
-        break;
-      case 'powerFactor':
-        if (value < 0 || value > 1) {
-          return { ok: false, error: '功率因数必须在0-1之间' };
-        }
-        break;
-      case 'current':
-      case 'weight':
-      case 'lockedRotorTorque':
-      case 'maxTorque':
-      case 'startingCurrent':
-      case 'noise':
-        // 这些字段可以是0或正数
-        if (value < 0) {
-          return { ok: false, error: `${field}不能为负数` };
-        }
-        break;
-    }
-
-    motorData[field] = value;
+  const body = req.body;
+  if (!body || typeof body !== 'object' || Object.keys(body).length === 0) {
+    return fail(res, 400, 'EMPTY_PAYLOAD', '没有提供更新数据');
   }
 
-  // 新增时设置默认值
-  if (!partial && motorData.frequency === null) {
-    motorData.frequency = 50;
+  const parsed = validateMotorPayload(body, { partial: true });
+  if (!parsed.ok) {
+    return fail(res, 400, parsed.code, parsed.message, parsed.field);
   }
 
-  return { ok: true, value: motorData };
+  try {
+    const existing = await motorModel.getMotorById(id);
+    if (!existing) return fail(res, 404, 'NOT_FOUND', '电机不存在');
+
+    await motorModel.updateMotor(id, parsed.value);
+    const updated = await motorModel.getMotorById(id);
+    return res.json({ success: true, message: '更新成功', data: updated });
+  } catch (error) {
+    if (String(error.code).startsWith('SQLITE_CONSTRAINT')) {
+      return fail(res, 409, 'DUPLICATE_MODEL', '该型号已存在，请使用不同的型号');
+    }
+    logger.error('更新电机失败', error);
+    return fail(res, 500, 'INTERNAL_ERROR', '更新失败');
+  }
+};
+
+/** DELETE /api/motors/:id */
+const deleteMotor = async (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return fail(res, 400, 'INVALID_ID', '无效的电机 ID');
+
+  try {
+    const { changes } = await motorModel.deleteMotor(id);
+    if (changes === 0) return fail(res, 404, 'NOT_FOUND', '电机不存在');
+    return res.json({ success: true, message: '删除成功' });
+  } catch (error) {
+    logger.error('删除电机失败', error);
+    return fail(res, 500, 'INTERNAL_ERROR', '删除失败');
+  }
+};
+
+const CSV_COLUMNS = [
+  { key: 'model', title: '型号' },
+  { key: 'frameSize', title: '机座号' },
+  { key: 'power', title: '额定功率(kW)' },
+  { key: 'voltage', title: '额定电压(V)' },
+  { key: 'current', title: '额定电流(A)' },
+  { key: 'rpm', title: '额定转速(rpm)' },
+  { key: 'efficiency', title: '效率(%)' },
+  { key: 'powerFactor', title: '功率因数' },
+  { key: 'frequency', title: '频率(Hz)' },
+  { key: 'poles', title: '极数' },
+  { key: 'ip', title: '防护等级' },
+  { key: 'insulation', title: '绝缘等级' },
+  { key: 'mounting', title: '安装方式' },
+  { key: 'connection', title: '接法' },
+  { key: 'weight', title: '重量(kg)' },
+  { key: 'lockedRotorTorque', title: '堵转转矩倍数' },
+  { key: 'maxTorque', title: '最大转矩倍数' },
+  { key: 'startingCurrent', title: '起动电流倍数' },
+  { key: 'noise', title: '噪声(dB)' },
+  { key: 'description', title: '描述' },
+];
+
+/** GET /api/motors/export —— 按当前筛选条件导出 CSV（最多 5000 行） */
+const exportMotors = async (req, res) => {
+  try {
+    const parsedFilters = parseFilterQuery(req.query);
+    if (!parsedFilters.ok) {
+      return fail(res, 400, parsedFilters.code, parsedFilters.message, parsedFilters.field);
+    }
+
+    // 导出沿用界面的排序，避免「看到的是功率升序、导出的是型号升序」
+    const rows = await motorModel.filterMotors(
+      { ...parsedFilters.filters, sortBy: req.query.sortBy },
+      { limit: 5000, offset: 0 }
+    );
+    const csv = toCsv(CSV_COLUMNS, rows);
+    const stamp = new Date().toISOString().slice(0, 10);
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="nexmotor-motors-${stamp}.csv"`);
+    return res.send(csv);
+  } catch (error) {
+    logger.error('导出 CSV 失败', error);
+    return fail(res, 500, 'INTERNAL_ERROR', '导出失败');
+  }
+};
+
+/** GET /api/motors/stats —— 首页/看板用的聚合统计（不受分页影响） */
+const getMotorStats = async (req, res) => {
+  try {
+    const stats = await motorModel.getMotorStats();
+    return res.json({ success: true, data: stats });
+  } catch (error) {
+    logger.error('读取统计数据失败', error);
+    return fail(res, 500, 'INTERNAL_ERROR', '读取统计数据失败');
+  }
+};
+
+/** GET /api/motors/:id/related —— 同类推荐：同机座号优先，其次功率最接近 */
+const getRelatedMotors = async (req, res) => {
+  const id = parseId(req.params.id);
+  if (!id) return fail(res, 400, 'INVALID_ID', '无效的电机 ID');
+
+  try {
+    const motor = await motorModel.getMotorById(id);
+    if (!motor) return fail(res, 404, 'NOT_FOUND', '电机不存在');
+
+    const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 4, 1), 8);
+    const related = await motorModel.findRelated(motor, limit);
+    return res.json({ success: true, data: related });
+  } catch (error) {
+    logger.error('获取相关型号失败', error);
+    return fail(res, 500, 'INTERNAL_ERROR', '获取相关型号失败');
+  }
+};
+
+const IMPORT_MAX_ROWS = 2000;
+const NUMERIC_FIELDS = new Set([
+  'power', 'voltage', 'current', 'rpm', 'efficiency', 'powerFactor', 'frequency',
+  'poles', 'weight', 'lockedRotorTorque', 'maxTorque', 'startingCurrent', 'noise',
+]);
+
+/** 表头 → 字段名：同时接受导出用的中文表头与字段名本身 */
+const HEADER_ALIASES = {
+  型号: 'model', model: 'model',
+  机座号: 'frameSize', frameSize: 'frameSize',
+  '额定功率(kw)': 'power', '额定功率（kw）': 'power', '额定功率': 'power', power: 'power',
+  '额定电压(v)': 'voltage', '额定电压（v）': 'voltage', '额定电压': 'voltage', voltage: 'voltage',
+  '额定电流(a)': 'current', '额定电流（a）': 'current', '额定电流': 'current', current: 'current',
+  '额定转速(rpm)': 'rpm', '额定转速': 'rpm', rpm: 'rpm',
+  '效率(%)': 'efficiency', '效率': 'efficiency', efficiency: 'efficiency',
+  功率因数: 'powerFactor', powerFactor: 'powerFactor',
+  '频率(hz)': 'frequency', '频率': 'frequency', frequency: 'frequency',
+  极数: 'poles', poles: 'poles',
+  防护等级: 'ip', 防护等级ip: 'ip', ip: 'ip',
+  绝缘等级: 'insulation', insulation: 'insulation',
+  安装方式: 'mounting', mounting: 'mounting',
+  接法: 'connection', connection: 'connection',
+  '重量(kg)': 'weight', '重量': 'weight', weight: 'weight',
+  '堵转转矩倍数': 'lockedRotorTorque', lockedRotorTorque: 'lockedRotorTorque',
+  '最大转矩倍数': 'maxTorque',
+  最大转矩倍数: 'maxTorque', maxTorque: 'maxTorque',
+  '起动电流倍数': 'startingCurrent', startingCurrent: 'startingCurrent',
+  '噪声(db)': 'noise', '噪声': 'noise', noise: 'noise',
+  描述: 'description', description: 'description',
+  图片地址: 'imageUrl', imageUrl: 'imageUrl',
+};
+
+function normalizeHeader(text) {
+  return String(text || '')
+    .replace(/^\uFEFF/, '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+}
+
+function coerceValue(field, raw) {
+  const text = String(raw ?? '').trim();
+  if (text === '') return undefined;
+  if (NUMERIC_FIELDS.has(field)) {
+    const numeric = Number(text.replace(/,/g, ''));
+    return Number.isFinite(numeric) ? numeric : text; // 非法数字原样交给校验层报错
+  }
+  return text;
 }
 
 /**
- * GET /api/motors
- * 获取电机列表（公开，支持多条件筛选）
+ * POST /api/motors/import —— CSV 批量导入
+ * body: text/csv 原文，或 JSON { csv: "..." }
+ * query: dryRun=1 只校验不写库
  */
-const getMotors = async (req, res) => {
+const importMotors = async (req, res) => {
+  const raw = typeof req.body === 'string' ? req.body : req.body?.csv;
+  const dryRun = /^(1|true|yes)$/i.test(String(req.query.dryRun || req.body?.dryRun || ''));
+
+  if (!raw || String(raw).trim() === '') {
+    return fail(res, 400, 'EMPTY_PAYLOAD', '没有收到 CSV 内容');
+  }
+
+  let lines;
   try {
-    const filters = {};
-    const query = req.query;
+    lines = parseCsv(raw);
+  } catch (error) {
+    return fail(res, 400, 'INVALID_CSV', 'CSV 解析失败，请检查引号是否成对');
+  }
 
-    // 兼容旧参数（前端可能还用老参数）
-    if (query.power !== undefined && query.power !== '') {
-      const p = Number(query.power);
-      if (!Number.isFinite(p)) {
-        return res.status(400).json({ success: false, message: '参数 power 必须是数字' });
-      }
-      filters.power_min = filters.power_max = p;
-    }
-    if (query.rpm !== undefined && query.rpm !== '') {
-      const r = Number(query.rpm);
-      if (!Number.isFinite(r)) {
-        return res.status(400).json({ success: false, message: '参数 rpm 必须是数字' });
-      }
-      filters.rpm_min = filters.rpm_max = r;
-    }
+  if (lines.length < 2) {
+    return fail(res, 400, 'EMPTY_PAYLOAD', 'CSV 至少需要表头与一行数据');
+  }
 
-    // 数字筛选参数：统一 Number() + Number.isFinite() 校验，非法即 400
-    const numberFields = ['power_min', 'power_max', 'rpm_min', 'rpm_max', 'voltage', 'efficiency_min', 'efficiency_max', 'current_min', 'current_max', 'powerFactor_min', 'powerFactor_max', 'noise_min', 'noise_max', 'poles', 'frequency'];
-    for (const field of numberFields) {
-      if (query[field] !== undefined && query[field] !== '') {
-        const value = Number(query[field]);
-        if (!Number.isFinite(value)) {
-          return res.status(400).json({ success: false, message: `参数 ${field} 必须是数字` });
+  const header = lines[0].map((cell) => HEADER_ALIASES[normalizeHeader(cell)]);
+  const rows = lines.slice(1);
+  if (rows.length > IMPORT_MAX_ROWS) {
+    return fail(res, 400, 'TOO_MANY_ROWS', `单次最多导入 ${IMPORT_MAX_ROWS} 行，当前 ${rows.length} 行`);
+  }
+
+  const missing = REQUIRED_IMPORT_COLUMNS.filter((field) => !header.includes(field));
+  if (missing.length > 0) {
+    return fail(res, 400, 'MISSING_COLUMNS', `缺少必需列：${missing.join('、')}`);
+  }
+
+  try {
+    const existing = new Set((await motorModel.listModels()).map((model) => String(model).toLowerCase()));
+    const errors = [];
+    const valid = [];
+    const preview = [];
+
+    rows.forEach((cells, index) => {
+      const line = index + 2; // 表头占第 1 行
+      const payload = {};
+      header.forEach((field, columnIndex) => {
+        if (!field) return;
+        const value = coerceValue(field, cells[columnIndex]);
+        if (value !== undefined) payload[field] = value;
+      });
+
+      const parsed = validateMotorPayload(payload, { partial: false });
+      if (!parsed.ok) {
+        errors.push({ line, model: payload.model || '', message: parsed.message });
+        return;
+      }
+
+      const key = String(parsed.value.model).toLowerCase();
+      if (existing.has(key)) {
+        errors.push({ line, model: parsed.value.model, message: '型号已存在，已跳过' });
+        return;
+      }
+
+      existing.add(key); // 同一文件内的重复也拦掉
+      valid.push(parsed.value);
+      if (preview.length < 5) preview.push(parsed.value);
+    });
+
+    let imported = 0;
+    if (!dryRun) {
+      for (const item of valid) {
+        try {
+          // eslint-disable-next-line no-await-in-loop -- 顺序写入，便于按行归因错误
+          await motorModel.createMotor(item);
+          imported += 1;
+        } catch (error) {
+          errors.push({
+            line: '',
+            model: item.model,
+            message: String(error.code).startsWith('SQLITE_CONSTRAINT') ? '型号已存在' : '写入失败',
+          });
         }
-        filters[field] = value;
       }
     }
 
-    // 拒绝负数范围参数（功率/转速/效率/电流/功率因数/噪声等均为非负物理量）
-    const nonNegativeFields = ['power_min', 'power_max', 'rpm_min', 'rpm_max', 'efficiency_min', 'efficiency_max', 'current_min', 'current_max', 'noise_min', 'noise_max', 'voltage', 'poles', 'frequency'];
-    for (const field of nonNegativeFields) {
-      if (filters[field] !== undefined && filters[field] < 0) {
-        return res.status(400).json({ success: false, message: `参数 ${field} 不能为负数` });
-      }
-    }
-    // 功率因数必须在 0-1 之间
-    for (const field of ['powerFactor_min', 'powerFactor_max']) {
-      if (filters[field] !== undefined && (filters[field] < 0 || filters[field] > 1)) {
-        return res.status(400).json({ success: false, message: `参数 ${field} 必须在0-1之间` });
-      }
-    }
-
-    const stringFields = ['frameSize', 'model', 'description', 'ip', 'insulation', 'mounting', 'connection'];
-    stringFields.forEach(field => {
-      if (query[field]) filters[field] = query[field].trim();
-    });
-
-    // 排序
-    if (query.sortBy) filters.sortBy = query.sortBy;
-
-    const motors = await motorModel.filterMotors(filters);
-
-    res.json({
+    return res.json({
       success: true,
-      data: motors,
-      total: motors.length,
+      data: {
+        dryRun,
+        total: rows.length,
+        valid: valid.length,
+        imported,
+        skipped: errors.length,
+        preview,
+        errors: errors.slice(0, 100),
+      },
     });
   } catch (error) {
-    console.error('获取电机列表失败:', error);
-    res.status(500).json({
-      success: false,
-      message: '服务器内部错误',
-    });
+    logger.error('导入电机失败', error);
+    return fail(res, 500, 'INTERNAL_ERROR', '导入失败');
   }
 };
 
-/**
- * GET /api/motors/:id
- * 获取单个电机详情
- */
-const getMotorById = async (req, res) => {
-  try {
-    const { id } = req.params;
-    if (!id || isNaN(id)) {
-      return res.status(400).json({ success: false, message: '无效的电机ID' });
-    }
-
-    const motor = await motorModel.getMotorById(id);
-    if (!motor) {
-      return res.status(404).json({ success: false, message: '电机未找到' });
-    }
-
-    res.json({ success: true, data: motor });
-  } catch (error) {
-    console.error('获取电机详情失败:', error);
-    res.status(500).json({ success: false, message: '服务器内部错误' });
-  }
-};
-
-/**
- * POST /api/motors
- * 添加新电机（需登录）
- */
-const addMotor = async (req, res) => {
-  try {
-    const data = req.body;
-
-    const parsed = parseAndValidateMotorInput(data, { partial: false });
-    if (!parsed.ok) {
-      return res.status(400).json({ success: false, message: parsed.error });
-    }
-
-    const result = await motorModel.createMotor(parsed.value);
-
-    res.status(201).json({
-      success: true,
-      message: '电机添加成功',
-      data: { id: result.id },
-    });
-  } catch (error) {
-    console.error('添加电机失败:', error);
-    // 改用 error.code 判断 UNIQUE 约束（不再依赖错误消息字符串）
-    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE' || error.code === 'SQLITE_CONSTRAINT') {
-      return res.status(409).json({ success: false, message: '电机型号已存在' });
-    }
-    res.status(500).json({ success: false, message: '添加失败' });
-  }
-};
-
-/**
- * PUT /api/motors/:id
- * 更新电机（支持部分更新）
- */
-const updateMotor = async (req, res) => {
-  try {
-    const { id } = req.params;
-    const data = req.body;
-
-    // id 校验（B-02，与 getMotorById 保持一致）
-    if (!id || isNaN(id)) {
-      return res.status(400).json({ success: false, message: '无效的电机ID' });
-    }
-
-    if (!data || Object.keys(data).length === 0) {
-      return res.status(400).json({ success: false, message: '没有提供更新数据' });
-    }
-
-    const parsed = parseAndValidateMotorInput(data, { partial: true });
-    if (!parsed.ok) {
-      return res.status(400).json({ success: false, message: parsed.error });
-    }
-
-    const changes = await motorModel.updateMotor(id, parsed.value);
-
-    if (changes === 0) {
-      return res.status(404).json({ success: false, message: '电机未找到或无更新' });
-    }
-
-    res.json({ success: true, message: '更新成功' });
-  } catch (error) {
-    console.error('更新电机失败:', error);
-    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE' || error.code === 'SQLITE_CONSTRAINT') {
-      return res.status(409).json({ success: false, message: '电机型号已存在' });
-    }
-    res.status(500).json({ success: false, message: '更新失败' });
-  }
-};
-
-/**
- * DELETE /api/motors/:id
- * 删除电机
- */
-const deleteMotor = async (req, res) => {
-  try {
-    const { id } = req.params;
-
-    // id 校验（B-02，与 getMotorById 保持一致）
-    if (!id || isNaN(id)) {
-      return res.status(400).json({ success: false, message: '无效的电机ID' });
-    }
-
-    const changes = await motorModel.deleteMotor(id);
-
-    if (changes === 0) {
-      return res.status(404).json({ success: false, message: '电机未找到' });
-    }
-
-    res.json({ success: true, message: '删除成功' });
-  } catch (error) {
-    console.error('删除电机失败:', error);
-    res.status(500).json({ success: false, message: '删除失败' });
-  }
-};
+const REQUIRED_IMPORT_COLUMNS = ['model', 'frameSize', 'power', 'voltage', 'rpm'];
 
 module.exports = {
   getMotors,
+  getRelatedMotors,
+  importMotors,
+  getMotorStats,
   getMotorById,
   addMotor,
   updateMotor,
   deleteMotor,
+  exportMotors,
 };

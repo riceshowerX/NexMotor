@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600" role="img" aria-label="电机线稿占位图">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f8fafc"/>
+      <stop offset="1" stop-color="#eef2f7"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#e2e8f0" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="glow" cx="50%" cy="50%" r="55%">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="800" height="600" fill="url(#bg)"/>
+  <rect width="800" height="600" fill="url(#grid)" opacity="0.6"/>
+  <ellipse cx="400" cy="300" rx="240" ry="200" fill="url(#glow)"/>
+
+  <g stroke="#94a3b8" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 机身 -->
+    <rect x="300" y="190" width="230" height="220" rx="26" fill="#ffffff"/>
+    <!-- 散热筋 -->
+    <g stroke="#cbd5e1" stroke-width="2">
+      <path d="M318 210h194M318 232h194M318 254h194M318 276h194M318 298h194M318 320h194M318 342h194M318 364h194M318 386h194"/>
+    </g>
+    <!-- 后端盖 -->
+    <path d="M300 214c-34 0-62 28-62 62v48c0 34 28 62 62 62" fill="#f1f5f9"/>
+    <circle cx="266" cy="290" r="54" fill="#ffffff" stroke="#94a3b8"/>
+    <circle cx="266" cy="290" r="34" stroke="#cbd5e1"/>
+    <path d="M266 256v68M232 290h68M242 266l48 48M290 266l-48 48" stroke="#cbd5e1" stroke-width="2"/>
+    <!-- 输出轴 -->
+    <rect x="530" y="272" width="92" height="24" rx="6" fill="#e2e8f0"/>
+    <path d="M600 272v10M614 272v10" stroke="#94a3b8" stroke-width="2"/>
+    <!-- 接线盒 -->
+    <rect x="352" y="150" width="120" height="44" rx="8" fill="#ffffff"/>
+    <path d="M368 150v-12h88v12" stroke="#cbd5e1"/>
+    <!-- 底脚 -->
+    <path d="M312 410v30h56v-30M462 410v30h56v-30" fill="#f1f5f9"/>
+    <path d="M300 440h188" stroke="#cbd5e1"/>
+    <!-- 铭牌 -->
+    <rect x="348" y="300" width="128" height="60" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+    <path d="M362 318h100M362 332h72M362 346h88" stroke="#cbd5e1" stroke-width="2"/>
+  </g>
+
+  <text x="400" y="520" text-anchor="middle" font-family="Inter, 'Segoe UI', 'PingFang SC', sans-serif" font-size="22" fill="#94a3b8" letter-spacing="2">NEXMOTOR</text>
+  <text x="400" y="552" text-anchor="middle" font-family="Inter, 'Segoe UI', 'PingFang SC', sans-serif" font-size="16" fill="#cbd5e1">产品图片待补充</text>
+</svg>

@@ -4,9 +4,9 @@
 
 # ⚙️ NexMotor
 
-**Next-Generation Online Electric Motor Selection Platform**
+**Online Electric Motor Selection Platform**
 
-Turning tedious motor selection catalogs into a truly usable interactive tool — smart filtering, 3D visualization, bilingual UI, and a complete admin dashboard.
+A motor catalogue you can filter, compare and inspect in 3D — instead of a 300-page PDF. React + Vite front end, Express + SQLite back end, Chinese/English UI.
 
 ![License](https://img.shields.io/github/license/riceshowerX/NexMotor?style=for-the-badge&color=1d4ed8)
 ![React](https://img.shields.io/badge/React-18-61DAFB?style=for-the-badge&logo=react)
@@ -14,11 +14,7 @@ Turning tedious motor selection catalogs into a truly usable interactive tool �
 ![Three.js](https://img.shields.io/badge/Three.js-0.160-000000?style=for-the-badge&logo=three.js)
 ![Node.js](https://img.shields.io/badge/Node.js-18%2B-339933?style=for-the-badge&logo=node.js)
 
-[Quick Start](#-quick-start) • [Features](#-features) • [Tech Stack](#-tech-stack) • [API Overview](#-api-overview) • [Project Structure](#-project-structure) • [Contributing](#-contributing) • [License](#-license--copyright)
-
----
-
-**Smart Filtering · 3D Visualization · Bilingual UI · Fully Responsive · Complete Admin Dashboard**
+[Quick start](#-quick-start) • [Features](#-features) • [Environment variables](#-environment-variables) • [API overview](#-api-overview) • [Project structure](#-project-structure) • [Commands](#-commands) • [License](#-license--copyright)
 
 </div>
 
@@ -28,161 +24,209 @@ Turning tedious motor selection catalogs into a truly usable interactive tool �
 
 | Feature | Description |
 | --- | --- |
-| 📊 **Multi-Dimensional Smart Filtering** | Real-time combined filtering across 16 parameters including power, voltage, RPM, frame size, efficiency, rated current, power factor, and noise — with range matching, fuzzy search, and multi-field sorting |
-| 🧊 **Interactive 3D Viewer** | Three.js-based 3D motor model with rotate, zoom, cross-section view, and part highlighting (demo model) |
-| 🌐 **Internationalization** | Seamless Chinese/English switching powered by i18next, with persisted language preference and automatic antd locale sync |
-| 📱 **Fully Responsive** | Perfectly adapted for desktop, tablet, and mobile devices |
-| 🛠 **Enterprise Admin Dashboard** | Complete motor data CRUD (create, read, update, delete) with password change support |
-| 🔐 **JWT Authentication** | Admin-only backend with bcrypt password hashing, token expiration control, and login rate limiting |
+| 📊 **16 filter conditions** | Power / speed / current ranges, voltage, frame size, minimum efficiency, minimum power factor, maximum noise, poles, frequency, IP rating, insulation class, mounting type, connection, model and description keywords. Six common filters are shown by default; the rest live behind “More filters” |
+| 📄 **Server-side paging and sorting** | 12 items per page by default (max 100), 7 sort orders. Sorting appends `id` as a tie-breaker so paging never duplicates or drops rows with equal values |
+| ⚖️ **Side-by-side comparison** | Up to 3 motors, parameter rows aligned. Power, efficiency, power factor and noise highlight the better value. Selection is kept in localStorage |
+| 🧊 **3D viewer** | Three.js + react-three-fiber with rotate, zoom, cutaway and part highlighting. **WebGL is detected first**: unsupported devices get a readable fallback page instead of a blank screen |
+| 🌐 **Bilingual UI** | i18next-powered Chinese/English switching with persisted preference and antd locale sync; `npm run check:i18n` verifies both locale files share the same keys |
+| 🛠 **Admin console** | Motor CRUD, CSV export (UTF-8 BOM, opens cleanly in Excel) and CSV bulk import (preview validation before writing, per-row errors). Changing the password revokes existing sessions immediately |
+| 🔗 **Shareable filters** | Filters, sorting and page number sync into the URL — copy the link to reproduce the same result set; export the current filtered view as CSV |
+| 🧩 **Related motors** | Detail page recommends 4 similar motors (same frame size first, then nearest power) |
+| 🖨 **Printable spec sheet** | One-click A4 print layout (navigation and buttons hidden) — “Save as PDF” to send to customers |
+| 📤 **Shareable comparison** | `/compare?ids=1,4` restores the same comparison; copy the link in one click |
+| 🔐 **Auth and rate limiting** | JWT (HS256, explicit algorithm allow-list) + role check + token-version revocation; failed logins counted per IP + username and cleared on success |
 
-## 🛠 Tech Stack
+## 🛠 Tech stack
 
 | Layer | Technology |
 | --- | --- |
-| Frontend Framework | React 18 + Vite 5 + JavaScript (JSX) |
-| UI Components | Ant Design 5 + Tailwind CSS 3 |
-| 3D Rendering | Three.js + React Three Fiber + drei |
-| Routing | React Router 6 |
-| State Management | Context API + Custom Hooks |
+| Front end | React 18 + Vite 5 (JSX) |
+| UI | Ant Design 5 + Tailwind CSS 3 |
+| 3D | Three.js + @react-three/fiber + @react-three/drei (lazy-loaded) |
+| Routing / state | React Router 6 + Context API + custom hooks |
 | i18n | i18next + react-i18next |
-| Backend | Node.js + Express |
-| Database | SQLite (raw SQL with parameterized queries) |
-| Security & Auth | JWT + bcrypt + helmet + rate limiting |
+| Back end | Node.js 18+ + Express 4 |
+| Database | SQLite (raw SQL, fully parameterised, WAL mode) |
+| Security | helmet, CORS allow-list, express-rate-limit, bcryptjs, JWT |
 
-## 🚀 Quick Start
+## 🚀 Quick start
 
-### Prerequisites
+### Requirements
 
-- **Node.js ≥ 18** (20+ recommended)
-- npm ≥ 9 (bundled with Node.js)
+- Node.js ≥ 18.17 (20 LTS recommended)
+- npm ≥ 9
 
-### Install & Run (≈ 3 minutes)
+### Development (front end :3000 / back end :5000)
 
 ```bash
-# 1. Clone the repository
-git clone https://github.com/riceshowerX/NexMotor.git
-cd NexMotor
-
-# 2. Start the backend (port 5000)
 cd backend
 npm install
-cp .env.example .env    # Configure JWT_SECRET and other settings as needed
-npm start               # → http://localhost:5000
+cp .env.example .env          # at minimum, change JWT_SECRET
+npm run dev                   # → http://localhost:5000
 
-# 3. Start the frontend (new terminal, port 3000)
-cd ../frontend
+# in another terminal
+cd frontend
 npm install
-npm run dev             # → http://localhost:3000
+npm run dev                   # → http://localhost:3000 (/api is proxied to :5000)
 ```
 
-### Admin Login
+The first start creates the `admin` account from `ADMIN_PASSWORD`. Leave it empty and a 16-character random password is generated and **printed once** in the startup log.
 
-- Username: `admin`
-- Password: **auto-generated random password on first launch** — check the backend startup logs
-- ⚠️ **Change the default password immediately after logging in**
+### Production (single origin, recommended)
 
-> 💡 The frontend dev server proxies `/api` to `http://localhost:5000`, so no extra CORS configuration is needed in development.
+```bash
+cd frontend && npm run build          # output goes to frontend/dist
+cd ../backend
+NODE_ENV=production SERVE_STATIC=true node src/server.js
+# → open http://<server>:5000 ; front end and /api share an origin, no CORS needed
+```
 
-## 📡 API Overview
+Production checklist:
 
-### Endpoints
+1. `JWT_SECRET` must be a random string of at least 32 characters, otherwise the process refuses to start and prints why.
+2. Behind Nginx / Cloudflare, set `TRUST_PROXY=1` (2 for two hops). Otherwise all visitors share one rate-limit bucket.
+3. Terminate TLS at Nginx/CDN, or set `SSL_KEY_PATH` / `SSL_CERT_PATH` to let Node serve HTTPS directly.
+4. Forgot the admin password: `npm run reset-password -- <new-password>` (also revokes old tokens).
+
+### Signing in
+
+- `/login`, username `admin`
+- Password: the one from the startup log, or your `ADMIN_PASSWORD`
+- Change it in the admin console afterwards; the old JWT stops working immediately
+
+## 🔧 Environment variables
+
+Full list with comments: [`backend/.env.example`](./backend/.env.example).
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PORT` | `5000` | Listen port |
+| `NODE_ENV` | `development` | `production` enables production checks |
+| `JWT_SECRET` | — | **Required**, ≥ 32 chars; missing or placeholder values block startup |
+| `JWT_EXPIRES_IN` | `7d` | Token lifetime (a password change revokes it earlier) |
+| `CORS_ORIGIN` | local dev origins | Comma-separated allow-list; can stay empty for same-origin deploys |
+| `TRUST_PROXY` | `0` | Number of reverse-proxy hops, used for client IP in rate limiting |
+| `BODY_LIMIT` | `1mb` | JSON body limit; larger payloads get 413 |
+| `API_RATE_MAX` | `600` | Requests per IP per 15 min |
+| `LOGIN_FAIL_MAX` | `8` | Failed attempts per IP + username before a lockout window |
+| `ADMIN_PASSWORD` | empty | Used only for first-time seeding |
+| `SERVE_STATIC` | `true` | Serve `frontend/dist` from this process |
+| `LOG_LEVEL` | `info` | `error` / `warn` / `info` / `debug` |
+
+## 📡 API overview
 
 | Method | Path | Description | Auth |
 | --- | --- | --- | --- |
-| GET | `/health` | Health check | No |
-| GET | `/api/motors` | Motor list + multi-dimensional filtering | No |
-| GET | `/api/motors/:id` | Motor details | No |
-| POST | `/api/motors` | Create a motor | ✅ |
-| PUT | `/api/motors/:id` | Update a motor | ✅ |
-| DELETE | `/api/motors/:id` | Delete a motor | ✅ |
-| POST | `/api/auth/login` | Admin login | No |
-| GET | `/api/auth/me` | Current user info | ✅ |
-| POST | `/api/auth/change-password` | Change password | ✅ |
-| POST | `/api/auth/logout` | Logout | ✅ |
+| GET | `/health` | Health check with uptime | No |
+| GET | `/api/motors` | List with filters, sorting, paging | No |
+| GET | `/api/motors/stats` | Aggregate stats: count, power/speed range, frame sizes | No |
+| GET | `/api/motors/export` | CSV export honouring filters and `sortBy` (≤ 5000 rows, formulas neutralized) | No |
+| GET | `/api/motors/:id` | Detail | No |
+| GET | `/api/motors/:id/related` | Related motors (same frame size first, nearest power; `limit` 1–8) | No |
+| POST | `/api/motors/import` | CSV bulk import (`?dryRun=1` validates only; ≤ 2000 rows; `text/csv` or JSON `{csv}`) | admin |
+| POST | `/api/motors` | Create | admin |
+| PUT | `/api/motors/:id` | Update (`null` clears a field) | admin |
+| DELETE | `/api/motors/:id` | Delete | admin |
+| POST | `/api/auth/login` | Login | No |
+| GET | `/api/auth/me` | Current user | ✅ |
+| POST | `/api/auth/change-password` | Change password (wrong old password → 400, session kept) | ✅ |
+| POST | `/api/auth/logout` | Logout (client-side token removal) | ✅ |
 
-### Filter Parameters (GET `/api/motors`)
+List response shape:
+
+```json
+{ "success": true, "data": [], "total": 6, "page": 1, "pageSize": 12, "pages": 1 }
+```
+
+Filter parameters:
 
 | Type | Parameters |
 | --- | --- |
-| Exact match | `voltage`, `frameSize`, `poles`, `ip`, `insulation`, `frequency`, `mounting`, `connection` |
-| Range match | `power_min/power_max`, `rpm_min/rpm_max`, `efficiency_min/efficiency_max`, `current_min/current_max`, `powerFactor_min`, `noise_max` |
-| Fuzzy search | `model`, `description` |
-| Sorting | `sortBy` (e.g. `power_desc`, `rpm_asc`, `efficiency_desc`) |
+| Exact | `voltage`, `frameSize`, `poles`, `frequency`, `ip`, `insulation`, `mounting`, `connection` |
+| Range | `power_min` / `power_max`, `rpm_min` / `rpm_max`, `current_min` / `current_max`, `efficiency_min`, `powerFactor_min`, `noise_max` |
+| Fuzzy | `model`, `description` (`%` and `_` are escaped, no full-table match) |
+| Sorting | `sortBy`: `model_asc`, `power_asc`, `power_desc`, `rpm_asc`, `rpm_desc`, `efficiency_desc`, `noise_asc` |
 
-## 📁 Project Structure
+Errors always look like `{ success: false, code, message, field? }`; the `code` maps directly to front-end `errors.*` strings (`VALIDATION_ERROR`, `DUPLICATE_MODEL`, `TOKEN_REVOKED`, `TOO_MANY_ATTEMPTS`, …).
+
+## 📁 Project structure
 
 ```
 NexMotor/
-├── backend/                # Node.js + Express + SQLite backend
+├── backend/
 │   ├── src/
-│   │   ├── server.js       # Entry point: CORS / HTTPS / graceful shutdown / global error handling
-│   │   ├── routes/         # Route layer (auth / motors)
-│   │   ├── controllers/    # Controller layer (validation + business logic)
-│   │   ├── middleware/     # JWT authentication + login rate limiting
-│   │   └── models/         # Data access layer (db / motorModel / user)
-│   └── test/               # Smoke tests (node:test + supertest, 13 cases)
-└── frontend/               # Vite + React frontend
-    └── src/
-        ├── pages/          # Pages (home / catalog / detail / 3D viewer / login / admin)
-        ├── components/     # Components (layout / motor / 3D viewer / common)
-        ├── api/            # Axios wrapper and interceptors
-        ├── context/        # AuthContext for session state
-        ├── hooks/          # Custom hooks (useMotors, etc.)
-        ├── i18n/           # Chinese/English translation resources
-        └── utils/          # Constants and formatting utilities
+│   │   ├── server.js            # helmet / compression / rate limits / static hosting / graceful shutdown
+│   │   ├── config.js            # centralised env parsing and startup validation
+│   │   ├── routes/              # authRoutes / motorRoutes
+│   │   ├── controllers/         # validation and request orchestration
+│   │   ├── middleware/          # JWT auth + roles, rate limiters, login failure guard
+│   │   ├── models/              # db (schema/migrations/seeds), motorModel, user
+│   │   └── utils/               # validation / csv / logger
+│   ├── scripts/reset-admin-password.js
+│   ├── test/api.test.js         # 31 cases (node:test + supertest)
+│   └── .env.example
+├── frontend/
+│   ├── src/
+│   │   ├── pages/               # home / catalog / detail / compare / 3D / login / admin / about
+│   │   ├── components/          # layout, motor card & table, filter panel, 3D viewer
+│   │   ├── api/                 # axios wrapper (401 logs out, except on /auth/login)
+│   │   ├── context/             # AuthContext / CompareContext
+│   │   ├── hooks/useMotors.js   # debounce + paging + request cancellation
+│   │   └── i18n/                # zh / en locale files
+│   ├── scripts/check-i18n.mjs   # locale key parity check
+│   └── vite.config.js           # code splitting + dev proxy
+├── docs/                        # architecture, review and fix records
+└── LICENSE
 ```
 
-## 💻 Common Commands
+## 💻 Commands
 
 ```bash
-# ── Backend ───────────────────────────
+# Back end
 cd backend
-npm start        # Start production server (:5000)
-npm run dev      # Dev mode (nodemon hot reload)
-npm test         # Run smoke tests
+npm start              # start the service
+npm run dev            # nodemon
+npm test               # 31 API cases (~1.4s)
+npm run reset-password -- <new-password>
 
-# ── Frontend ──────────────────────────
+# Front end
 cd frontend
-npm run dev      # Start dev server (:3000)
-npm run build    # Production build (outputs dist/)
+npm run dev            # dev server :3000
+npm run build          # production build → dist/
+npm run lint           # ESLint (passes only with 0 errors / 0 warnings)
+npm run check:i18n     # locale key parity
 ```
+
+## 📦 Build output
+
+Latest measured `npm run build` (Vite 5, gzipped):
+
+| Asset | Size (gzip) | Loaded |
+| --- | --- | --- |
+| Entry + React + antd vendor chunks (incl. CSS) | ≈ 393 KB | First paint |
+| Route chunks (home/catalog/detail/compare/admin…) | 0.5–3.2 KB each | On navigation |
+| 3D viewer (includes three.js) | ≈ 219 KB | Only on `/viewer/:id` |
+
+The 3D runtime is no longer in the first-load preload list; the home page only downloads React and antd chunks.
 
 ## 🤝 Contributing
 
-Contributions are welcome in the following ways:
-
-1. **Report issues**: [GitHub Issues](https://github.com/riceshowerX/NexMotor/issues) — bug reports, feature suggestions, or documentation improvements
-2. **Submit code**: [Pull Requests](https://github.com/riceshowerX/NexMotor/pulls) — fork the repo and make changes. Before submitting, please ensure:
-   - Backend changes pass `npm test`
-   - Frontend changes pass `npm run build`
-   - Code style stays consistent with the existing codebase
+1. **Report issues**: [GitHub Issues](https://github.com/riceshowerX/NexMotor/issues)
+2. **Send pull requests**: before submitting, make sure
+   - `cd backend && npm test` passes
+   - `cd frontend && npm run lint && npm run check:i18n` is clean
+   - `cd frontend && npm run build` succeeds
 
 ## ⚠️ Disclaimer
 
-- This is an open-source project developed and maintained by an individual in their spare time. **All motor parameters, 3D models, and images are for demonstration purposes only and do not represent the performance or technical specifications of any real product.**
-- The project is fully functional but still under active iteration and may contain undiscovered defects.
-- The security mechanisms are implemented at a learning level; **please perform complete security hardening, load testing, and compliance review before production deployment.**
-- This project is provided **"AS IS" without warranty of any kind, express or implied**. The author shall not be liable for any consequences arising from direct or indirect use of this project (including but not limited to data loss, business damage, or legal risks).
-- You are welcome to study, reference, fork, or deploy this project for internal enterprise use and secondary development.
+- The seeded data (6 Y-series motors) and the 3D model are demo content and **do not represent any real product's specifications or appearance**. Replace them before going live.
+- This is a personal project: it runs end to end, but it has not been load-tested at scale or audited for compliance. Evaluate before using it in production.
+- Provided “AS IS”, without warranties of any kind.
 
-## 📄 License & Copyright
+## 📄 License & copyright
 
-This project is open-sourced under the [MIT License](LICENSE), permitting **free use, modification, distribution, and commercial use**, provided that the copyright notice and license text are retained.
+[MIT License](./LICENSE) — free to use, modify, distribute and sell, as long as the copyright notice and licence text are kept.
 
 **Copyright © 2026 riceshowerX**
 
-### Trademark Notice
-
-This project is an independent open-source work and has no affiliation, sponsorship, or endorsement relationship with any brand. Names mentioned in this documentation — React, Vite, Three.js, Ant Design, Tailwind CSS, i18next, Node.js, Express, SQLite, etc. — are trademarks or registered trademarks of their respective owners and are used solely for technical description purposes.
-
----
-
-<div align="center">
-
-**One person can still achieve excellence**
-
-NexMotor — built with passion, striving for perfection.
-
-[⭐ Star this repo if you like it](https://github.com/riceshowerX/NexMotor)
-
-</div>
+React, Vite, Three.js, Ant Design, Tailwind CSS, i18next, Node.js, Express and SQLite are trademarks or registered trademarks of their respective owners, referenced here for descriptive purposes only.

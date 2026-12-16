@@ -1,89 +1,108 @@
 /**
  * components/layout/Header.jsx
- * 顶部导航：Logo + 导航菜单 + 语言切换 + 登录态
+ * 顶部导航：Logo + 导航（含对比徽标）+ 语言切换 + 登录态
  */
-import { useMemo } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Layout, Menu, Button, Space, Dropdown, Avatar } from 'antd';
+import { Badge, Button, Dropdown, Space } from 'antd';
 import {
-  HomeOutlined,
   AppstoreOutlined,
+  HomeOutlined,
   InfoCircleOutlined,
-  UserOutlined,
-  SettingOutlined,
+  LoginOutlined,
   LogoutOutlined,
+  SettingOutlined,
+  SwapOutlined,
   ThunderboltFilled,
+  UserOutlined,
 } from '@ant-design/icons';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../context/AuthContext';
+import { useCompare } from '../../context/CompareContext';
 import LanguageSwitch from '../common/LanguageSwitch';
-import { App as AntdApp } from 'antd';
 
-const { Header: AntHeader } = Layout;
+const navClass = ({ isActive }) =>
+  `flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+    isActive ? 'bg-blue-50 text-blue-600' : 'text-gray-600 hover:bg-gray-50 hover:text-blue-600'
+  }`;
 
 export default function Header() {
   const { t } = useTranslation();
-  const { user, token, logout } = useAuth();
-  const location = useLocation();
+  const { token, user, logout } = useAuth();
+  const { count } = useCompare();
   const navigate = useNavigate();
-  const { message } = AntdApp.useApp();
-
-  const items = useMemo(
-    () => [
-      { key: '/', icon: <HomeOutlined />, label: <Link to="/">{t('common.nav.home')}</Link> },
-      { key: '/catalog', icon: <AppstoreOutlined />, label: <Link to="/catalog">{t('common.nav.catalog')}</Link> },
-      { key: '/about', icon: <InfoCircleOutlined />, label: <Link to="/about">{t('common.nav.about')}</Link> },
-    ],
-    [t]
-  );
 
   const handleLogout = async () => {
     await logout();
-    message.success(t('auth.logoutSuccess'));
     navigate('/');
   };
 
   const userMenu = {
     items: [
-      { key: 'admin', icon: <SettingOutlined />, label: <Link to="/admin">{t('common.nav.admin')}</Link> },
-      { type: 'divider' },
-      { key: 'logout', icon: <LogoutOutlined />, label: t('common.nav.logout'), onClick: handleLogout },
+      {
+        key: 'admin',
+        icon: <SettingOutlined />,
+        label: <Link to="/admin">{t('common.nav.admin')}</Link>,
+      },
+      {
+        type: 'divider',
+      },
+      {
+        key: 'logout',
+        icon: <LogoutOutlined />,
+        label: t('common.nav.logout'),
+        onClick: handleLogout,
+      },
     ],
   };
 
   return (
-    <AntHeader className="sticky top-0 z-50 flex h-16 items-center justify-between !bg-white px-4 shadow-sm md:px-8">
-      <div className="flex items-center gap-6">
-        <Link to="/" className="flex items-center gap-2">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary-600 text-white">
-            <ThunderboltFilled className="text-lg" />
+    <header className="sticky top-0 z-40 border-b border-gray-100 bg-white/90 backdrop-blur">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 md:px-8">
+        <Link to="/" className="flex shrink-0 items-center gap-2">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white">
+            <ThunderboltFilled />
           </span>
-          <span className="hidden text-lg font-bold text-gray-800 sm:inline">{t('common.appName')}</span>
+          <span className="hidden text-base font-semibold text-gray-900 sm:block">{t('common.appName')}</span>
         </Link>
-        <Menu
-          mode="horizontal"
-          selectedKeys={[location.pathname]}
-          items={items}
-          className="!border-none !bg-transparent"
-          style={{ minWidth: 0, flex: 'auto' }}
-        />
-      </div>
 
-      <Space size="middle">
-        <LanguageSwitch />
-        {token && user ? (
-          <Dropdown menu={userMenu} placement="bottomRight">
-            <Space className="cursor-pointer">
-              <Avatar size="small" icon={<UserOutlined />} className="!bg-primary-500" />
-              <span className="hidden text-gray-700 md:inline">{user.username}</span>
-            </Space>
-          </Dropdown>
-        ) : (
-          <Button type="primary" icon={<UserOutlined />} onClick={() => navigate('/login')}>
-            {t('common.nav.login')}
-          </Button>
-        )}
-      </Space>
-    </AntHeader>
+        <nav className="flex items-center gap-1">
+          <NavLink to="/" end className={navClass}>
+            <HomeOutlined />
+            <span className="hidden md:inline">{t('common.nav.home')}</span>
+          </NavLink>
+          <NavLink to="/catalog" className={navClass}>
+            <AppstoreOutlined />
+            <span className="hidden md:inline">{t('common.nav.catalog')}</span>
+          </NavLink>
+          <NavLink to="/compare" className={navClass}>
+            <Badge count={count} size="small" offset={[4, -2]}>
+              <Space size={6}>
+                <SwapOutlined />
+                <span className="hidden md:inline">{t('common.nav.compare')}</span>
+              </Space>
+            </Badge>
+          </NavLink>
+          <NavLink to="/about" className={navClass}>
+            <InfoCircleOutlined />
+            <span className="hidden md:inline">{t('common.nav.about')}</span>
+          </NavLink>
+        </nav>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <LanguageSwitch />
+          {token ? (
+            <Dropdown menu={userMenu} placement="bottomRight" trigger={['click']}>
+              <Button type="text" icon={<UserOutlined />} className="!text-sm">
+                <span className="hidden sm:inline">{user?.username || t('common.nav.admin')}</span>
+              </Button>
+            </Dropdown>
+          ) : (
+            <Button type="primary" icon={<LoginOutlined />} onClick={() => navigate('/login')}>
+              <span className="hidden sm:inline">{t('common.nav.login')}</span>
+            </Button>
+          )}
+        </div>
+      </div>
+    </header>
   );
 }

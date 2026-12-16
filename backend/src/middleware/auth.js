@@ -1,63 +1,72 @@
-// middleware/auth.js（修复版：删除 fallback secret，缺失 JWT_SECRET 直接抛错）
+// middleware/auth.js —— JWT 校验 + 令牌吊销 + 角色控制
+// 关键改进：
+// 1) 不再在模块加载时读取 process.env（彻底消除 require 顺序依赖）；
+// 2) 每次请求校验 users.tokenVersion，改密后旧 token 立即失效；
+// 3) 提供 requireRole 做最小 RBAC，不再「有 token 就能写」。
 const jwt = require('jsonwebtoken');
+const config = require('../config');
+const { get } = require('../models/db');
+const logger = require('../utils/logger');
 
-// 读取环境变量；缺失时直接抛错（server.js 已有启动强校验兜底，这里防御性再查一次）
-const JWT_SECRET = process.env.JWT_SECRET;
-const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
-
-if (!JWT_SECRET) {
-  throw new Error('【致命错误】JWT_SECRET 未配置！请在 .env 中设置强随机密钥。');
+function unauthorized(res, message, code = 'UNAUTHORIZED') {
+  return res.status(401).json({ success: false, code, message });
 }
 
-// JWT验证中间件
-function authenticateToken(req, res, next) {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1]; // Bearer <token>
-
-  if (!token) {
-    return res.status(401).json({
-      success: false,
-      message: '访问被拒绝：未提供认证令牌',
-    });
+async function authenticateToken(req, res, next) {
+  const header = req.headers.authorization || '';
+  const [scheme, token] = header.split(' ');
+  if (scheme !== 'Bearer' || !token) {
+    return unauthorized(res, '未提供认证令牌');
+  }
+  if (!config.jwtSecret) {
+    logger.error('JWT_SECRET 未配置，无法校验令牌');
+    return res.status(500).json({ success: false, code: 'SERVER_MISCONFIGURED', message: '服务端认证配置缺失' });
   }
 
-  jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }, (err, decoded) => {
-    if (err) {
-      // 更精确的错误判断
-      if (err.name === 'TokenExpiredError') {
-        return res.status(401).json({
-          success: false,
-          message: '认证令牌已过期，请重新登录',
-        });
-      }
-      if (err.name === 'JsonWebTokenError') {
-        return res.status(403).json({
-          success: false,
-          message: '认证令牌无效',
-        });
-      }
-      // 其他错误（如密钥错误）
-      return res.status(403).json({
-        success: false,
-        message: '令牌验证失败',
-      });
+  let decoded;
+  try {
+    decoded = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] });
+  } catch (error) {
+    if (error.name === 'TokenExpiredError') {
+      return unauthorized(res, '登录已过期，请重新登录', 'TOKEN_EXPIRED');
     }
+    return res.status(403).json({ success: false, code: 'TOKEN_INVALID', message: '认证令牌无效' });
+  }
 
-    // decoded 示例：{ id: 1, username: 'admin', role: 'admin', iat: ..., exp: ... }
-    req.user = decoded; // 挂载到 req 上，后续路由可用
-    next();
-  });
+  try {
+    const user = await get('SELECT id, username, role, tokenVersion FROM users WHERE id = ?', [decoded.userId]);
+    if (!user) {
+      return unauthorized(res, '账号不存在或已被删除', 'USER_NOT_FOUND');
+    }
+    if ((user.tokenVersion || 0) !== (decoded.tv || 0)) {
+      return unauthorized(res, '登录状态已失效，请重新登录', 'TOKEN_REVOKED');
+    }
+    req.user = { id: user.id, username: user.username, role: user.role };
+    return next();
+  } catch (error) {
+    return next(error);
+  }
 }
 
-// 可选：生成 token 的工具函数（方便在登录接口使用）
-function generateToken(payload, expiresIn = JWT_EXPIRES_IN) {
-  return jwt.sign(payload, JWT_SECRET, {
-    expiresIn,
-    algorithm: 'HS256',
-  });
+/** 最小角色校验；用法：router.post('/', authenticateToken, requireRole('admin'), handler) */
+function requireRole(...roles) {
+  return (req, res, next) => {
+    if (!req.user) {
+      return unauthorized(res, '未提供认证令牌');
+    }
+    if (!roles.includes(req.user.role)) {
+      return res.status(403).json({ success: false, code: 'FORBIDDEN', message: '没有操作权限' });
+    }
+    return next();
+  };
 }
 
-module.exports = {
-  authenticateToken,
-  generateToken,
-};
+function signToken(user) {
+  return jwt.sign(
+    { userId: user.id, username: user.username, role: user.role, tv: user.tokenVersion || 0 },
+    config.jwtSecret,
+    { expiresIn: config.jwtExpiresIn, algorithm: 'HS256' }
+  );
+}
+
+module.exports = { authenticateToken, requireRole, signToken };

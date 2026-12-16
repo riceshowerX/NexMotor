@@ -1,62 +1,70 @@
 /**
  * pages/Admin.jsx
- * 管理后台：antd Tabs = 电机列表(MotorTable CRUD) / 修改密码
- * （路由层面已由 ProtectedRoute 保护）
+ * 管理后台：电机列表（CRUD / 导出）+ 修改密码
+ * 路由层面已由 ProtectedRoute 保护。
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Alert, App, Button, Card, Form, Input, Tabs } from 'antd';
+import { LockOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
-import { Typography, Tabs, Button, Space, Avatar, Form, Input, Card } from 'antd';
-import { UserOutlined, LogoutOutlined, LockOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
-import { App as AntdApp } from 'antd';
-import { useAuth } from '../context/AuthContext';
-import client from '../api/client';
 import MotorTable from '../components/motor/MotorTable';
+import PageMeta from '../components/common/PageMeta';
+import { useAuth } from '../context/AuthContext';
+import { changePassword } from '../api/auth';
+import { resolveErrorMessage } from '../utils/errors';
 
-const { Title } = Typography;
-
-/** 修改密码表单 */
 function ChangePasswordForm() {
   const { t } = useTranslation();
-  const { message } = AntdApp.useApp();
+  const { message } = App.useApp();
+  const { clearSession } = useAuth();
+  const navigate = useNavigate();
   const [form] = Form.useForm();
-  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState(null);
 
-  const onFinish = async (values) => {
-    setLoading(true);
+  const handleSubmit = async (values) => {
+    setSubmitting(true);
+    setError(null);
     try {
-      await client.post('/auth/change-password', {
-        oldPassword: values.oldPassword,
-        newPassword: values.newPassword,
-      });
-      message.success(t('auth.changePassword.success'));
+      await changePassword(values.oldPassword, values.newPassword);
       form.resetFields();
-    } catch (e) {
-      message.error(e.message || t('auth.changePassword.failed'));
+      message.success(t('auth.changePassword.relogin'));
+      // 改密后后端已吊销旧令牌，这里主动清理并回到登录页
+      clearSession();
+      navigate('/login', { replace: true });
+    } catch (err) {
+      setError(resolveErrorMessage(err, t, 'auth.changePassword.failed'));
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   };
 
   return (
-    <Card className="max-w-md !rounded-2xl">
-      <Form form={form} layout="vertical" onFinish={onFinish}>
+    <div className="max-w-md">
+      <Form form={form} layout="vertical" onFinish={handleSubmit} requiredMark={false}>
         <Form.Item
           name="oldPassword"
           label={t('auth.changePassword.old')}
           rules={[{ required: true, message: t('auth.required.password') }]}
         >
-          <Input.Password prefix={<LockOutlined />} autoComplete="current-password" />
+          <Input.Password autoComplete="current-password" />
         </Form.Item>
         <Form.Item
           name="newPassword"
           label={t('auth.changePassword.new')}
           rules={[
             { required: true, message: t('auth.required.password') },
-            { min: 6, message: t('auth.changePassword.minLength') },
+            { min: 8, message: t('auth.changePassword.minLength') },
+            {
+              validator: (_, value) => {
+                if (!value || (/[A-Za-z]/.test(value) && /\d/.test(value))) return Promise.resolve();
+                return Promise.reject(new Error(t('auth.changePassword.minLength')));
+              },
+            },
           ]}
         >
-          <Input.Password prefix={<LockOutlined />} autoComplete="new-password" />
+          <Input.Password autoComplete="new-password" />
         </Form.Item>
         <Form.Item
           name="confirmPassword"
@@ -65,66 +73,56 @@ function ChangePasswordForm() {
           rules={[
             { required: true, message: t('auth.required.password') },
             ({ getFieldValue }) => ({
-              validator: (_, value) =>
-                !value || getFieldValue('newPassword') === value
-                  ? Promise.resolve()
-                  : Promise.reject(new Error(t('auth.changePassword.mismatch'))),
+              validator: (_, value) => {
+                if (!value || getFieldValue('newPassword') === value) return Promise.resolve();
+                return Promise.reject(new Error(t('auth.changePassword.mismatch')));
+              },
             }),
           ]}
         >
-          <Input.Password prefix={<LockOutlined />} autoComplete="new-password" />
+          <Input.Password autoComplete="new-password" />
         </Form.Item>
-        <Form.Item className="!mb-0">
-          <Button type="primary" htmlType="submit" loading={loading}>
-            {t('auth.changePassword.submit')}
-          </Button>
-        </Form.Item>
+
+        {error ? <Alert className="mb-4" type="error" showIcon message={error} /> : null}
+
+        <Button type="primary" htmlType="submit" icon={<LockOutlined />} loading={submitting}>
+          {t('auth.changePassword.submit')}
+        </Button>
       </Form>
-    </Card>
+    </div>
   );
 }
 
 export default function Admin() {
   const { t } = useTranslation();
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
-  const { message } = AntdApp.useApp();
+  const { user, loading } = useAuth();
+  const [activeKey, setActiveKey] = useState('list');
 
-  const handleLogout = async () => {
-    await logout();
-    message.success(t('auth.logoutSuccess'));
-    navigate('/login', { replace: true });
-  };
-
-  const items = [
-    {
-      key: 'list',
-      label: t('admin.tabs.list'),
-      children: <MotorTable />,
-    },
-    {
-      key: 'password',
-      label: t('admin.tabs.changePassword'),
-      children: <ChangePasswordForm />,
-    },
-  ];
+  useEffect(() => {
+    document.title = `${t('admin.title')} · ${t('common.appName')}`;
+  }, [t]);
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 md:px-8">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <Title level={2} className="!mb-0">{t('admin.title')}</Title>
-        <Space size="middle">
-          <Space>
-            <Avatar icon={<UserOutlined />} className="!bg-primary-500" />
-            <span className="text-gray-700">{t('admin.welcome', { name: user ? user.username : '' })}</span>
-          </Space>
-          <Button icon={<LogoutOutlined />} onClick={handleLogout}>
-            {t('common.nav.logout')}
-          </Button>
-        </Space>
+      <PageMeta title={t('admin.title')} />
+      <div className="mb-6">
+        <h1 className="text-2xl font-semibold text-gray-900">{t('admin.title')}</h1>
+        <p className="mt-1 text-sm text-gray-500">
+          {loading ? t('common.loading') : t('admin.welcome', { name: user?.username || 'admin' })}
+        </p>
       </div>
 
-      <Tabs items={items} />
+      <Card>
+        <Tabs
+          activeKey={activeKey}
+          onChange={setActiveKey}
+          destroyInactiveTabPane
+          items={[
+            { key: 'list', label: t('admin.tabs.list'), children: <MotorTable /> },
+            { key: 'password', label: t('admin.tabs.changePassword'), children: <ChangePasswordForm /> },
+          ]}
+        />
+      </Card>
     </div>
   );
 }

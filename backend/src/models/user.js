@@ -1,109 +1,65 @@
-// userModel.js（完美版：修复问题 + 最佳实践）
-const { getDb } = require('./db');
+// user.js —— 管理员账号数据访问
 const bcrypt = require('bcryptjs');
+const { run, get } = require('./db');
 
-// 根据用户名查找用户
-function getUserByUsername(username) {
-  return new Promise((resolve, reject) => {
-    const db = getDb();
-    db.get('SELECT id, username, password, role FROM users WHERE username = ?', [username], (err, row) => {
-      if (err) {
-        console.error('查询用户失败:', err.message);
-        reject(err);
-      } else {
-        resolve(row || null);  // ← 修复：明确返回 null 而不是 undefined
-      }
-    });
-  });
+const PUBLIC_FIELDS = 'id, username, role, tokenVersion';
+
+async function getUserByUsername(username) {
+  return get(`SELECT ${PUBLIC_FIELDS}, password FROM users WHERE username = ?`, [username]);
 }
 
-// 根据ID查找用户
-function getUserByUsernameById(id) {
-  return new Promise((resolve, reject) => {
-    const db = getDb();
-    db.get('SELECT id, username, password, role FROM users WHERE id = ?', [id], (err, row) => {
-      if (err) {
-        console.error('根据ID查询用户失败:', err.message);
-        reject(err);
-      } else {
-        resolve(row || null);
-      }
-    });
-  });
+async function getUserById(id) {
+  return get(`SELECT ${PUBLIC_FIELDS}, password FROM users WHERE id = ?`, [id]);
 }
 
-// 创建新用户（管理员后台用，不对外开放）
 async function createUser(username, password, role = 'admin') {
-  return new Promise((resolve, reject) => {
-    bcrypt.hash(password, 10, (err, hashedPassword) => {
-      if (err) {
-        console.error('密码加密失败:', err);
-        return reject(err);
-      }
-
-      const db = getDb();
-      db.run(
-        'INSERT INTO users (username, password, role) VALUES (?, ?, ?)',
-        [username, hashedPassword, role],
-        function(err) {
-          if (err) {
-            // ← 修复：更友好的错误提示（用户名重复时）
-            if (err.message.includes('UNIQUE constraint failed')) {
-              reject(new Error('用户名已存在'));
-            } else {
-              reject(err);
-            }
-          } else {
-            resolve({ id: this.lastID, username, role });
-          }
-        }
-      );
-    });
-  });
-}
-
-// 验证用户密码（登录用）
-async function validatePassword(username, password) {
+  const hash = await bcrypt.hash(password, 10);
   try {
-    const user = await getUserByUsername(username);
-    if (!user) {
-      return false; // 用户不存在
+    const result = await run('INSERT INTO users (username, password, role, tokenVersion) VALUES (?, ?, ?, 0)', [
+      username,
+      hash,
+      role,
+    ]);
+    return { id: result.lastID, username, role };
+  } catch (error) {
+    if (String(error.code).startsWith('SQLITE_CONSTRAINT')) {
+      throw new Error('用户名已存在');
     }
-
-    const isValid = await bcrypt.compare(password, user.password);
-    if (isValid) {
-      // ← 最佳实践：返回用户对象但不包含密码
-      const { password: _, ...safeUser } = user;
-      return safeUser;
-    }
-    return false;
-  } catch (err) {
-    console.error('验证密码时出错:', err);
-    return false;
+    throw error;
   }
 }
 
-// 可选：修改密码（未来扩展用）
+/** 校验账号密码；成功返回不含 password 的用户对象，失败返回 null */
+async function validatePassword(username, password) {
+  const user = await getUserByUsername(username);
+  if (!user) return null;
+  const matched = await bcrypt.compare(password, user.password);
+  if (!matched) return null;
+  const { password: _ignored, ...safe } = user;
+  return safe;
+}
+
+/**
+ * 修改密码并吊销旧令牌（tokenVersion + 1）
+ * @returns {'ok'|'not_found'|'bad_old'|'same_as_old'}
+ */
 async function changePassword(userId, oldPassword, newPassword) {
-  const user = await getUserByUsernameById(userId); // 你可以再加一个按ID查的函数
-  if (!user) return false;
+  const user = await getUserById(userId);
+  if (!user) return 'not_found';
 
-  const isValid = await bcrypt.compare(oldPassword, user.password);
-  if (!isValid) return false;
+  const matched = await bcrypt.compare(oldPassword, user.password);
+  if (!matched) return 'bad_old';
+  if (oldPassword === newPassword) return 'same_as_old';
 
-  const hashed = await bcrypt.hash(newPassword, 10);
-  return new Promise((resolve, reject) => {
-    getDb().run('UPDATE users SET password = ? WHERE id = ?', [hashed, userId], function(err) {
-      if (err) reject(err);
-      else resolve(this.changes > 0);
-    });
-  });
+  const hash = await bcrypt.hash(newPassword, 10);
+  await run('UPDATE users SET password = ?, tokenVersion = tokenVersion + 1 WHERE id = ?', [hash, userId]);
+  return 'ok';
 }
 
 module.exports = {
   getUserByUsername,
-  getUserByUsernameById,
+  getUserById,
   createUser,
   validatePassword,
-  changePassword
+  changePassword,
 };

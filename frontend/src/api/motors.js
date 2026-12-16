@@ -1,61 +1,90 @@
 /**
  * api/motors.js
- * 电机 CRUD + 筛选参数构造（对照架构文档 3.6 契约表）
+ * 电机相关接口封装（与后端 routes/motorRoutes.js 一一对应）
  */
 import client from './client';
-import { FILTER_DEFINITIONS } from '../utils/constants';
+
+/** 列表 / 筛选 / 排序 / 分页 */
+export function fetchMotors(params = {}, config = {}) {
+  return client.get('/motors', { params, ...config });
+}
+
+/** 聚合统计（首页展示，不受分页限制） */
+export function fetchMotorStats(config = {}) {
+  return client.get('/motors/stats', config);
+}
+
+/** 详情 */
+export function fetchMotor(id, config = {}) {
+  return client.get(`/motors/${id}`, config);
+}
+
+/** 新增（需登录） */
+export function createMotor(payload) {
+  return client.post('/motors', payload);
+}
+
+/** 更新（需登录，payload 中显式 null 表示清空字段） */
+export function updateMotor(id, payload) {
+  return client.put(`/motors/${id}`, payload);
+}
+
+/** 删除（需登录） */
+export function deleteMotor(id) {
+  return client.delete(`/motors/${id}`);
+}
+
+/** 相关型号（详情页「同类推荐」） */
+export function fetchRelatedMotors(id, limit = 4) {
+  return client.get(`/motors/${id}/related`, { params: { limit } });
+}
 
 /**
- * 将前端筛选状态转换为后端 query 参数（对照 3.6 契约表）
- * @param {object} filters 前端筛选状态（键与 FILTER_DEFINITIONS.key 对应）
- * @param {string} sortBy 排序值（后端白名单）
- * @returns {object} query 参数对象
+ * 下载 CSV：用 blob 取回，配合统一错误处理（直接 window.location 会在出错时把用户甩到 JSON 页面）
+ * @returns {Promise<{blob: Blob, filename: string}>}
  */
-export function buildMotorQuery(filters = {}, sortBy = '') {
-  const params = {};
-  FILTER_DEFINITIONS.forEach((def) => {
-    const value = filters[def.key];
-    if (value === undefined || value === null || value === '') return;
-    if (def.type === 'range') {
-      const min = value.min;
-      const max = value.max;
-      if (min !== undefined && min !== null && min !== '') params[def.minKey] = min;
-      if (max !== undefined && max !== null && max !== '') params[def.maxKey] = max;
+export async function downloadMotorsCsv(params = {}) {
+  const response = await client.get('/motors/export', {
+    params,
+    responseType: 'blob',
+    timeout: 30000,
+    returnFullResponse: true,
+  });
+
+  const disposition = response.headers?.['content-disposition'] || '';
+  const matched = disposition.match(/filename="?([^";]+)"?/);
+  return {
+    blob: response.data,
+    filename: matched ? matched[1] : 'nexmotor-motors.csv',
+  };
+}
+
+/**
+ * CSV 批量导入
+ * @param {string} csv 文件文本
+ * @param {{dryRun?: boolean}} options dryRun=true 只校验不写库
+ */
+export function importMotorsCsv(csv, { dryRun = false } = {}) {
+  return client.post('/motors/import', csv, {
+    headers: { 'Content-Type': 'text/csv' },
+    params: dryRun ? { dryRun: 1 } : undefined,
+    timeout: 60000,
+  });
+}
+
+/** 按 id 批量取详情（对比页用；个别失败不影响整体，返回 {motors, missing}） */
+export async function fetchMotorsByIds(ids = []) {
+  const results = await Promise.allSettled(ids.map((id) => fetchMotor(id).then((res) => res.data)));
+  const motors = [];
+  const missing = [];
+
+  results.forEach((result, index) => {
+    if (result.status === 'fulfilled' && result.value) {
+      motors.push(result.value);
     } else {
-      params[def.queryKey] = value;
+      missing.push(ids[index]);
     }
   });
-  if (sortBy) params.sortBy = sortBy;
-  return params;
-}
 
-/**
- * 获取电机列表（支持筛选 + 排序）
- * @param {object} filters 筛选状态
- * @param {string} sortBy 排序
- * @returns {Promise<{success:boolean, data:Array, total?:number}>}
- */
-export async function getMotors(filters = {}, sortBy = '') {
-  const params = buildMotorQuery(filters, sortBy);
-  return client.get('/motors', { params });
-}
-
-/** 获取单个电机详情 */
-export async function getMotor(id) {
-  return client.get(`/motors/${id}`);
-}
-
-/** 新增电机（需 Bearer token） */
-export async function createMotor(data) {
-  return client.post('/motors', data);
-}
-
-/** 更新电机（需 Bearer token） */
-export async function updateMotor(id, data) {
-  return client.put(`/motors/${id}`, data);
-}
-
-/** 删除电机（需 Bearer token） */
-export async function deleteMotor(id) {
-  return client.delete(`/motors/${id}`);
+  return { motors, missing };
 }

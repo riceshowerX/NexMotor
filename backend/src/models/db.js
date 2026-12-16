@@ -1,275 +1,277 @@
-// db.js（修复版：Promise 竞态 / ADMIN_PASSWORD / DB_PATH / closeDatabase Promise）
-const sqlite3 = require('sqlite3').verbose();
+// db.js —— SQLite 连接、建表、无损迁移、种子数据
+// 设计要点：
+// 1) 所有数据库操作提供 Promise 包装（run/get/all），调用方无需回调；
+// 2) 迁移只做「加列 / 加索引」，绝不在启动时删除业务数据；
+// 3) 开启 WAL 与 busy_timeout，避免并发写入直接 SQLITE_BUSY；
+// 4) 唯一约束冲突只告警不处理，交由人工决定合并策略。
+const sqlite3 = require('sqlite3');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-const path = require('path');
 
-// 数据库路径：优先使用环境变量 DB_PATH（测试用），否则默认 backend/motors.db
-const dbPath = process.env.DB_PATH
-  ? path.resolve(process.env.DB_PATH)
-  : path.resolve(__dirname, '../../motors.db');
+const config = require('../config');
+const logger = require('../utils/logger');
+
 let db = null;
 
-// 初始化数据库
-async function initializeDatabase() {
-  return new Promise((resolve, reject) => {
-    db = new sqlite3.Database(dbPath, async (err) => {
-      if (err) {
-        console.error('连接数据库失败:', err.message);
-        return reject(err);
-      }
-      console.log('成功连接到 SQLite 数据库');
-
-      try {
-        await createTablesIfNotExist();
-        await upgradeTableIfNeeded(); // 自动升级旧表
-        await insertInitialData();
-        resolve();
-      } catch (error) {
-        reject(error);
-      }
+const run = (sql, params = []) =>
+  new Promise((resolve, reject) => {
+    if (!db) return reject(new Error('数据库未初始化'));
+    db.run(sql, params, function onDone(err) {
+      if (err) return reject(err);
+      return resolve({ changes: this.changes, lastID: this.lastID });
     });
   });
+
+const get = (sql, params = []) =>
+  new Promise((resolve, reject) => {
+    if (!db) return reject(new Error('数据库未初始化'));
+    db.get(sql, params, (err, row) => (err ? reject(err) : resolve(row || null)));
+  });
+
+const all = (sql, params = []) =>
+  new Promise((resolve, reject) => {
+    if (!db) return reject(new Error('数据库未初始化'));
+    db.all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || [])));
+  });
+
+// ==================== 建表 ====================
+const MOTORS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS motors (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    model TEXT NOT NULL,
+    frameSize TEXT NOT NULL,
+    power REAL NOT NULL,
+    voltage INTEGER NOT NULL,
+    rpm INTEGER NOT NULL,
+    efficiency REAL,
+    description TEXT,
+    imageUrl TEXT,
+    current REAL,
+    powerFactor REAL,
+    frequency INTEGER DEFAULT 50,
+    poles INTEGER,
+    ip TEXT DEFAULT 'IP55',
+    insulation TEXT DEFAULT 'F',
+    mounting TEXT,
+    weight REAL,
+    connection TEXT,
+    lockedRotorTorque REAL,
+    maxTorque REAL,
+    startingCurrent REAL,
+    noise INTEGER,
+    createdAt TEXT DEFAULT (datetime('now')),
+    updatedAt TEXT DEFAULT (datetime('now'))
+  );
+`;
+
+const USERS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT NOT NULL UNIQUE,
+    password TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'admin',
+    tokenVersion INTEGER NOT NULL DEFAULT 0,
+    createdAt TEXT DEFAULT (datetime('now'))
+  );
+`;
+
+async function createTables() {
+  await run(MOTORS_TABLE_SQL);
+  await run(USERS_TABLE_SQL);
+  logger.info('数据表就绪');
 }
 
-// 创建表（新表结构）
-function createTablesIfNotExist() {
-  return new Promise((resolve, reject) => {
-    const createMotorsTable = `
-      CREATE TABLE IF NOT EXISTS motors (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        model TEXT NOT NULL UNIQUE,
-        frameSize TEXT NOT NULL,
-        power REAL NOT NULL,
-        voltage INTEGER NOT NULL,
-        rpm INTEGER NOT NULL,
-        efficiency REAL,
-        description TEXT,
-        imageUrl TEXT,
+// ==================== 无损迁移 ====================
+// 仅补充缺失列 / 创建索引；不删除、不改写任何既有行。
+const MOTOR_COLUMNS = [
+  ['current', 'REAL'],
+  ['powerFactor', 'REAL'],
+  ['frequency', 'INTEGER DEFAULT 50'],
+  ['poles', 'INTEGER'],
+  ['ip', "TEXT DEFAULT 'IP55'"],
+  ['insulation', "TEXT DEFAULT 'F'"],
+  ['mounting', 'TEXT'],
+  ['weight', 'REAL'],
+  ['connection', 'TEXT'],
+  ['lockedRotorTorque', 'REAL'],
+  ['maxTorque', 'REAL'],
+  ['startingCurrent', 'REAL'],
+  ['noise', 'INTEGER'],
+  ['createdAt', 'TEXT'],
+  ['updatedAt', 'TEXT'],
+];
 
-        -- 新增的 20+ 个专业参数
-        current REAL,                    -- 额定电流 A
-        powerFactor REAL,                -- 功率因数 cos φ
-        frequency INTEGER DEFAULT 50,    -- 频率 Hz
-        poles INTEGER,                   -- 极数
-        ip TEXT DEFAULT 'IP55',          -- 防护等级
-        insulation TEXT DEFAULT 'F',     -- 绝缘等级
-        mounting TEXT,                   -- 安装方式
-        weight REAL,                     -- 重量 kg
-        connection TEXT,                 -- 接法 Y/Δ
-        lockedRotorTorque REAL,          -- 堵转转矩倍数
-        maxTorque REAL,                  -- 最大转矩倍数
-        startingCurrent REAL,            -- 启动电流倍数
-        noise INTEGER                    -- 噪声 dB(A)
-      );
-    `;
+const USER_COLUMNS = [
+  ['role', "TEXT NOT NULL DEFAULT 'admin'"],
+  ['tokenVersion', 'INTEGER NOT NULL DEFAULT 0'],
+  ['createdAt', 'TEXT'],
+];
 
-    const createUsersTable = `
-      CREATE TABLE IF NOT EXISTS users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        username TEXT NOT NULL UNIQUE,
-        password TEXT NOT NULL,
-        role TEXT DEFAULT 'admin'
-      );
-    `;
-
-    // 串行建表：全部回调完成后 resolve，任一失败立即 reject
-    db.serialize(() => {
-      db.run(createMotorsTable, (err) => {
-        if (err) return reject(err);
-        console.log('motors 表就绪（已支持全部参数）');
-        db.run(createUsersTable, (err2) => {
-          if (err2) return reject(err2);
-          console.log('users 表就绪');
-          resolve();
-        });
-      });
-    });
-  });
+async function addMissingColumns(table, columns) {
+  const existing = new Set((await all(`PRAGMA table_info(${table})`)).map((c) => c.name));
+  const missing = columns.filter(([name]) => !existing.has(name));
+  for (const [name, type] of missing) {
+    await run(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+    logger.info(`迁移：${table} 新增列 ${name}`);
+  }
 }
 
-// 关键：自动检测并升级旧表（兼容老用户）
-// 步骤1：PRAGMA table_info 查现有列，只补缺失列
-// 步骤2：确保 motors.model 存在唯一索引（P1 修复，旧表结构 model 无 UNIQUE 约束）
-async function upgradeTableIfNeeded() {
-  // ---- 步骤1：补缺失列（串行 ALTER） ----
-  const newColumns = [
-    { name: 'current', type: 'REAL' },
-    { name: 'powerFactor', type: 'REAL' },
-    { name: 'frequency', type: 'INTEGER', default: '50' },
-    { name: 'poles', type: 'INTEGER' },
-    { name: 'ip', type: 'TEXT', default: "'IP55'" },
-    { name: 'insulation', type: 'TEXT', default: "'F'" },
-    { name: 'mounting', type: 'TEXT' },
-    { name: 'weight', type: 'REAL' },
-    { name: 'connection', type: 'TEXT' },
-    { name: 'lockedRotorTorque', type: 'REAL' },
-    { name: 'maxTorque', type: 'REAL' },
-    { name: 'startingCurrent', type: 'REAL' },
-    { name: 'noise', type: 'INTEGER' }
-  ];
-
-  const columns = await new Promise((resolve, reject) => {
-    db.all('PRAGMA table_info(motors)', (err, cols) => (err ? reject(err) : resolve(cols || [])));
-  });
-  const existing = new Set(columns.map((c) => c.name));
-  const missing = newColumns.filter((c) => !existing.has(c.name));
-
-  for (const column of missing) {
-    const defaultClause = column.default ? `DEFAULT ${column.default}` : '';
-    const sql = `ALTER TABLE motors ADD COLUMN ${column.name} ${column.type} ${defaultClause}`;
-    await new Promise((resolve, reject) => {
-      db.run(sql, (err) => {
-        if (err) {
-          console.error(`添加字段 ${column.name} 失败:`, err.message);
-          return reject(err);
-        }
-        console.log(`√ 已添加字段: ${column.name}`);
-        resolve();
-      });
-    });
+// 为 model 建立唯一索引：
+// - 已有等价唯一索引 → 跳过；
+// - 存量存在重复 model → 只告警，不删数据、不建索引（由运维决定合并策略）；
+// - 无重复 → 建索引。
+async function ensureModelUniqueIndex() {
+  const indexes = await all("PRAGMA index_list('motors')");
+  for (const idx of indexes.filter((item) => item.unique === 1)) {
+    const info = await all(`PRAGMA index_info('${idx.name}')`);
+    if (info.length === 1 && info[0].name === 'model') {
+      return; // 已存在 (model) 唯一索引
+    }
   }
 
-  // ---- 步骤2：确保 model 唯一索引 ----
-  await ensureModelUniqueIndex();
-}
-
-// 确保 motors.model 存在唯一索引（P1：旧表结构 model 无 UNIQUE 约束）
-// 先查 PRAGMA index_list，若已存在唯一索引（含 sqlite_autoindex 之类）则跳过；
-// 否则先清理重复行（保留每组最小 id），再创建唯一索引。
-async function ensureModelUniqueIndex() {
-  const indexes = await new Promise((resolve, reject) => {
-    db.all("PRAGMA index_list('motors')", (err, rows) => (err ? reject(err) : resolve(rows || [])));
-  });
-
-  const hasUniqueIndex = indexes.some((idx) => idx.unique === 1);
-  if (hasUniqueIndex) {
-    console.log('motors.model 唯一索引已存在，跳过');
+  const duplicates = await all(
+    'SELECT model, COUNT(*) AS count FROM motors GROUP BY model HAVING COUNT(*) > 1 ORDER BY count DESC LIMIT 20'
+  );
+  if (duplicates.length > 0) {
+    logger.warn(
+      '检测到重复型号，已跳过唯一索引创建（不会删除任何数据）。请先人工合并重复型号后重启。',
+      { duplicates: duplicates.map((row) => `${row.model}×${row.count}`) }
+    );
     return;
   }
 
-  // 清理重复行：保留每个 model 的最小 id，删除其余（避免建唯一索引失败）
-  await new Promise((resolve, reject) => {
-    db.run('DELETE FROM motors WHERE id NOT IN (SELECT MIN(id) FROM motors GROUP BY model)', (err) => {
-      if (err) {
-        console.error('清理重复 model 行失败:', err.message);
-        return reject(err);
-      }
-      console.log('√ 已清理重复 model 行（保留最小 id）');
-      resolve();
-    });
-  });
-
-  // 创建唯一索引
-  await new Promise((resolve, reject) => {
-    db.run('CREATE UNIQUE INDEX IF NOT EXISTS idx_motors_model ON motors(model)', (err) => {
-      if (err) {
-        console.error('创建 model 唯一索引失败:', err.message);
-        return reject(err);
-      }
-      console.log('√ 已创建唯一索引 idx_motors_model');
-      resolve();
-    });
-  });
+  await run('CREATE UNIQUE INDEX IF NOT EXISTS idx_motors_model ON motors(model)');
+  await run('CREATE INDEX IF NOT EXISTS idx_motors_power ON motors(power)');
+  await run('CREATE INDEX IF NOT EXISTS idx_motors_rpm ON motors(rpm)');
+  logger.info('已创建型号唯一索引与常用筛选索引');
 }
 
-// 插入初始数据
-async function insertInitialData() {
+// ==================== 种子数据 ====================
+const SEED_MOTORS = [
+  {
+    model: 'Y160M-4', frameSize: '160M', power: 11, voltage: 380, rpm: 1460, efficiency: 91.5,
+    description: '三相异步电动机，适用于一般机械设备', imageUrl: null,
+    current: 21.8, powerFactor: 0.84, frequency: 50, poles: 4, ip: 'IP55', insulation: 'F',
+    mounting: 'IM B3', weight: 95, connection: 'Y', lockedRotorTorque: 2.2, maxTorque: 2.4,
+    startingCurrent: 6.5, noise: 72,
+  },
+  {
+    model: 'Y200L1-6', frameSize: '200L1', power: 18.5, voltage: 380, rpm: 970, efficiency: 92,
+    description: '高效率三相异步电动机，节能型', imageUrl: null,
+    current: 36.5, powerFactor: 0.85, frequency: 50, poles: 6, ip: 'IP55', insulation: 'F',
+    mounting: 'IM B3', weight: 160, connection: 'Y', lockedRotorTorque: 2.1, maxTorque: 2.3,
+    startingCurrent: 6.8, noise: 75,
+  },
+  {
+    model: 'Y132S1-2', frameSize: '132S1', power: 5.5, voltage: 380, rpm: 2900, efficiency: 88.5,
+    description: '高速三相异步电动机，适配风机与水泵', imageUrl: null,
+    current: 11.1, powerFactor: 0.88, frequency: 50, poles: 2, ip: 'IP55', insulation: 'F',
+    mounting: 'IM B3', weight: 64, connection: 'Y', lockedRotorTorque: 2.0, maxTorque: 2.2,
+    startingCurrent: 7.5, noise: 78,
+  },
+  {
+    model: 'YE3-112M-4', frameSize: '112M', power: 4, voltage: 380, rpm: 1440, efficiency: 88.6,
+    description: 'IE3 超高效率三相异步电动机', imageUrl: null,
+    current: 8.8, powerFactor: 0.82, frequency: 50, poles: 4, ip: 'IP55', insulation: 'F',
+    mounting: 'IM B5', weight: 47, connection: 'Y', lockedRotorTorque: 2.3, maxTorque: 2.4,
+    startingCurrent: 7.2, noise: 66,
+  },
+  {
+    model: 'Y180M-4', frameSize: '180M', power: 18.5, voltage: 380, rpm: 1470, efficiency: 91,
+    description: '中型三相异步电动机，通用型', imageUrl: null,
+    current: 35.9, powerFactor: 0.86, frequency: 50, poles: 4, ip: 'IP54', insulation: 'F',
+    mounting: 'IM B3', weight: 175, connection: 'Y', lockedRotorTorque: 2.2, maxTorque: 2.3,
+    startingCurrent: 7.0, noise: 74,
+  },
+  {
+    model: 'YD-160M-8/4', frameSize: '160M', power: 9, voltage: 380, rpm: 720, efficiency: 89,
+    description: '变极多速三相异步电动机，双速 8/4 极', imageUrl: null,
+    current: 20.5, powerFactor: 0.8, frequency: 50, poles: 8, ip: 'IP44', insulation: 'F',
+    mounting: 'IM B35', weight: 110, connection: 'Delta', lockedRotorTorque: 2.0, maxTorque: 2.2,
+    startingCurrent: 6.5, noise: 70,
+  },
+];
+
+async function seedMotors() {
+  const row = await get('SELECT COUNT(*) AS count FROM motors');
+  if (row && row.count > 0) {
+    logger.debug(`已有 ${row.count} 条电机数据，跳过种子插入`);
+    return;
+  }
+  const columns = Object.keys(SEED_MOTORS[0]);
+  const placeholders = columns.map(() => '?').join(', ');
+  const sql = `INSERT INTO motors (${columns.join(', ')}) VALUES (${placeholders})`;
+  for (const motor of SEED_MOTORS) {
+    await run(sql, columns.map((key) => motor[key]));
+  }
+  logger.info(`已写入 ${SEED_MOTORS.length} 条示例电机数据`);
+}
+
+async function seedAdmin() {
+  const row = await get('SELECT COUNT(*) AS count FROM users');
+  if (row && row.count > 0) return;
+
+  const hasEnvPassword = Boolean(config.adminPassword);
+  const plain = hasEnvPassword ? config.adminPassword : crypto.randomBytes(9).toString('base64url');
+  const hash = await bcrypt.hash(plain, 10);
+  await run("INSERT INTO users (username, password, role, tokenVersion) VALUES ('admin', ?, 'admin', 0)", [hash]);
+
+  if (hasEnvPassword) {
+    logger.info('已创建管理员账号 admin（密码来自 ADMIN_PASSWORD 环境变量）');
+  } else {
+    logger.warn('已创建管理员账号 admin，初始密码仅本次启动打印，请立即登录后台修改', {
+      initialPassword: plain,
+    });
+  }
+}
+
+// ==================== 初始化 / 关闭 ====================
+function openDatabase() {
   return new Promise((resolve, reject) => {
-    db.get('SELECT COUNT(*) as count FROM motors', async (err, row) => {
+    db = new sqlite3.Database(config.dbPath, (err) => {
       if (err) return reject(err);
-      if (row.count > 0) {
-        console.log('已有电机数据，跳过初始化插入');
-        await checkAndInsertAdmin();
-        return resolve();
-      }
-
-      const sampleData = [
-        ['Y160M-4', '160M', 11.0, 380, 1460, 91.5, '三相异步电动机，适用于一般机械设备', 'https://via.placeholder.com/300x200?text=Y160M-4', 21.8, 0.84, 50, 4, 'IP55', 'F', 'IM B3', 95, 'Y', 2.2, 2.4, 7.0, 72],
-        ['Y200L1-6', '200L1', 18.5, 380, 970, 92.0, '高效率三相异步电动机，节能型', 'https://via.placeholder.com/300x200?text=Y200L1-6', 36.5, 0.85, 50, 6, 'IP55', 'F', 'IM B3', 160, 'Y', 2.1, 2.3, 6.8, 75]
-      ];
-
-      const placeholders = sampleData[0].length;
-      const sql = `INSERT INTO motors (model, frameSize, power, voltage, rpm, efficiency, description, imageUrl, current, powerFactor, frequency, poles, ip, insulation, mounting, weight, connection, lockedRotorTorque, maxTorque, startingCurrent, noise) VALUES (${'?,'.repeat(placeholders).slice(0, -1)})`;
-
-      const stmt = db.prepare(sql);
-      let pending = sampleData.length;
-      let insertError = null;
-
-      sampleData.forEach((data, idx) => {
-        stmt.run(data, (runErr) => {
-          if (runErr && !insertError) {
-            insertError = runErr;
-          }
-          if (--pending === 0) {
-            stmt.finalize((finalizeErr) => {
-              if (finalizeErr) return reject(finalizeErr);
-              if (insertError) return reject(insertError);
-              console.log('示例电机数据插入完成');
-              checkAndInsertAdmin()
-                .then(() => resolve())
-                .catch(reject);
-            });
-          }
-        });
-      });
+      return resolve();
     });
   });
 }
 
-// 检查并创建管理员
-// 密码来源：process.env.ADMIN_PASSWORD；未配置则生成 16 位随机密码，仅首次创建时打印一次
-function checkAndInsertAdmin() {
-  return new Promise((resolve, reject) => {
-    db.get('SELECT COUNT(*) as count FROM users', (err, row) => {
-      if (err) return reject(err);
-      if (row.count > 0) {
-        console.log('管理员已存在');
-        return resolve();
-      }
+async function initializeDatabase() {
+  await openDatabase();
+  logger.info(`数据库已连接：${config.dbPath}`);
 
-      const adminPassword = process.env.ADMIN_PASSWORD || crypto.randomBytes(16).toString('hex').slice(0, 16);
+  try {
+    await run('PRAGMA journal_mode = WAL');
+    await run('PRAGMA busy_timeout = 5000');
+  } catch (error) {
+    logger.warn('设置 SQLite PRAGMA 失败（可忽略，但并发写入性能可能下降）', error.message);
+  }
 
-      bcrypt.hash(adminPassword, 10, (hashErr, hash) => {
-        if (hashErr) return reject(hashErr);
-        db.run('INSERT INTO users (username, password, role) VALUES (?, ?, ?)', ['admin', hash, 'admin'], (insertErr) => {
-          if (insertErr) return reject(insertErr);
-          if (process.env.ADMIN_PASSWORD) {
-            console.log('默认管理员创建成功 → 用户名: admin（密码来自 ADMIN_PASSWORD 环境变量）');
-          } else {
-            console.log('默认管理员创建成功 → 用户名: admin  密码: ' + adminPassword);
-            console.log('【安全提示】请立即登录后台修改该随机密码！');
-          }
-          resolve();
-        });
-      });
-    });
-  });
+  await createTables();
+  await addMissingColumns('motors', MOTOR_COLUMNS);
+  await addMissingColumns('users', USER_COLUMNS);
+  await ensureModelUniqueIndex();
+  await seedMotors();
+  await seedAdmin();
 }
 
-function getDb() {
-  if (!db) throw new Error('数据库未初始化');
-  return db;
-}
-
-// 返回 Promise 的数据库关闭
 function closeDatabase() {
   return new Promise((resolve, reject) => {
     if (!db) return resolve();
-    db.close((err) => {
-      if (err) {
-        console.error('关闭数据库失败:', err.message);
-        return reject(err);
-      }
-      console.log('数据库已关闭');
+    const instance = db;
+    instance.close((err) => {
       db = null;
-      resolve();
+      if (err) return reject(err);
+      logger.info('数据库已关闭');
+      return resolve();
     });
   });
 }
 
 module.exports = {
   initializeDatabase,
-  getDb,
-  closeDatabase
+  closeDatabase,
+  run,
+  get,
+  all,
+  SEED_MOTORS,
 };

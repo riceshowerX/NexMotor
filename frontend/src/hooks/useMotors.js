@@ -1,87 +1,129 @@
 /**
  * hooks/useMotors.js
- * 列表拉取 + 筛选状态管理（防抖 300ms）+ 重置
+ * 列表状态管理：筛选（防抖 300ms）+ 排序 + 服务端分页 + 请求取消
+ *
+ * 与旧实现的区别：
+ * - 分页交给后端（LIMIT/OFFSET），不再一次性拉全量；
+ * - 筛选/排序变化自动回到第 1 页，且不会触发两次请求；
+ * - 组件卸载或参数变化时取消在途请求，避免竞态覆盖。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { getMotors } from '../api/motors';
-import { INITIAL_FILTERS } from '../utils/constants';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { fetchMotors } from '../api/motors';
+import { FILTER_DEFINITIONS, createInitialFilters } from '../utils/constants';
 
-const DEBOUNCE_MS = 300;
+/** 把前端筛选状态转成后端 query 参数 */
+export function buildMotorQuery(filters, sortBy) {
+  const query = {};
 
-export default function useMotors() {
-  const [filters, setFilters] = useState(INITIAL_FILTERS);
-  const [sortBy, setSortBy] = useState('');
+  FILTER_DEFINITIONS.forEach((def) => {
+    const value = filters[def.key];
+    if (value === undefined || value === null || value === '') return;
+
+    if (def.type === 'range') {
+      const min = value.min;
+      const max = value.max;
+      if (min !== undefined && min !== null && min !== '') query[def.minKey] = min;
+      if (max !== undefined && max !== null && max !== '') query[def.maxKey] = max;
+      return;
+    }
+    if (typeof value === 'string' && value.trim() === '') return;
+    query[def.queryKey] = typeof value === 'string' ? value.trim() : value;
+  });
+
+  if (sortBy) query.sortBy = sortBy;
+  return query;
+}
+
+function useDebouncedValue(value, delay = 300) {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return debounced;
+}
+
+export default function useMotors({ pageSize = 12, initialState = null } = {}) {
+  const [filters, setFilters] = useState(() => initialState?.filters || createInitialFilters());
+  const [sortBy, setSortBy] = useState(initialState?.sortBy || 'model_asc');
+  const [page, setPage] = useState(initialState?.page || 1);
+  const [reloadKey, setReloadKey] = useState(0);
+
   const [data, setData] = useState([]);
   const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  const requestSeq = useRef(0);
+
+  const debouncedFilters = useDebouncedValue(filters, 300);
+  const query = useMemo(() => buildMotorQuery(debouncedFilters, sortBy), [debouncedFilters, sortBy]);
+  const queryKey = JSON.stringify(query);
+  const pageQueryKey = useRef(queryKey);
 
   useEffect(() => {
-    const seq = ++requestSeq.current;
-    const timer = setTimeout(async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await getMotors(filters, sortBy);
-        if (seq !== requestSeq.current) return; // 丢弃过期响应
-        const list = (res && res.data) || [];
-        setData(list);
-        setTotal(res && res.total !== undefined ? res.total : list.length);
-      } catch (e) {
-        if (seq !== requestSeq.current) return;
-        setError(e.message || 'load failed');
-      } finally {
-        if (seq === requestSeq.current) setLoading(false);
+    // 筛选/排序变化时先回到第 1 页，本次不请求，避免用旧页码打出一次无效请求
+    if (pageQueryKey.current !== queryKey) {
+      pageQueryKey.current = queryKey;
+      if (page !== 1) {
+        setPage(1);
+        return undefined;
       }
-    }, DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [filters, sortBy, reloadKey]);
+    }
 
-  /**
-   * 更新单个筛选字段（range 类型为 {min,max} 对象，做深合并）
-   * @param {string} key 筛选键
-   * @param {*} value 新值
-   */
+    const controller = new AbortController();
+    let active = true;
+
+    setLoading(true);
+    setError(null);
+
+    fetchMotors({ ...query, page, pageSize }, { signal: controller.signal })
+      .then((res) => {
+        if (!active) return;
+        setData(res.data || []);
+        setTotal(res.total || 0);
+      })
+      .catch((err) => {
+        if (!active || err.code === 'ERR_CANCELED') return;
+        setError(err);
+        setData([]);
+        setTotal(0);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryKey, page, pageSize, reloadKey]);
+
   const updateFilter = useCallback((key, value) => {
-    setFilters((prev) => {
-      const prevValue = prev[key];
-      if (
-        prevValue &&
-        typeof prevValue === 'object' &&
-        value &&
-        typeof value === 'object' &&
-        !Array.isArray(prevValue) &&
-        !Array.isArray(value)
-      ) {
-        return { ...prev, [key]: { ...prevValue, ...value } };
-      }
-      return { ...prev, [key]: value };
-    });
+    setFilters((prev) => ({ ...prev, [key]: value }));
   }, []);
 
-  /** 重置所有筛选与排序 */
   const resetFilters = useCallback(() => {
-    setFilters(INITIAL_FILTERS);
-    setSortBy('');
+    setFilters(createInitialFilters());
+    setSortBy('model_asc');
+    setPage(1);
   }, []);
 
-  /** 手动刷新 */
-  const reload = useCallback(() => {
-    setReloadKey((k) => k + 1);
-  }, []);
+  const reload = useCallback(() => setReloadKey((key) => key + 1), []);
 
   return {
     filters,
-    updateFilter,
-    resetFilters,
     sortBy,
     setSortBy,
+    updateFilter,
+    resetFilters,
     data,
     total,
+    page,
+    pageSize,
+    setPage,
     loading,
     error,
     reload,
+    query,
   };
 }

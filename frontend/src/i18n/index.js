@@ -13,7 +13,7 @@ const browserLang = typeof navigator !== 'undefined' && navigator.language
   ? navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en'
   : 'zh';
 
-const initialLang = savedLang || browserLang || 'zh';
+const initialLang = ['zh', 'en'].includes(savedLang) ? savedLang : browserLang || 'zh';
 
 i18n.use(initReactI18next).init({
   resources: {
