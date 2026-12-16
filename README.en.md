@@ -45,7 +45,7 @@ A motor catalogue you can filter, compare and inspect in 3D — instead of a 300
 | 3D | Three.js + @react-three/fiber + @react-three/drei (lazy-loaded) |
 | Routing / state | React Router 6 + Context API + custom hooks |
 | i18n | i18next + react-i18next |
-| Back end | Node.js 20.19+ + Express 4 |
+| Back end | Node.js 20.19+ + Express 5 |
 | Database | SQLite (raw SQL, fully parameterised, WAL mode) |
 | Security | helmet, CORS allow-list, express-rate-limit, bcryptjs, JWT |
 

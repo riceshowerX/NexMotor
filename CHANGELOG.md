@@ -12,6 +12,7 @@
 - `react-router-dom` 6 → **7.18.7**：修掉 open redirect（`Link`/`useNavigate` 反斜杠绕过）、SSR `deserializeErrors()` 构造注入、`matchPath` 尾斜杠 ReDoS 等 2 high。
 - `i18next` 23 → **27** / `react-i18next` 14 → **16**：修掉 `deepExtend` 污染内建对象的 DoS 公告。
 - `vite` 5 → **8.4.4**（rolldown 内核）：修掉 dev server 任意请求读取与 `launch-editor` Windows 参数处理（high）等公告。
+- `express` 4.21 → **5.3**：修掉 express 4 依赖链（`proxy-addr` critical、`body-parser`/`qs`/`ip-address`/`semver`）的公告；SPA 回退本来就用的正则路由，无需改动，36 个用例与导入/导出/鉴权实机复测全部通过。
 - 前端 `npm audit`：**0 vulnerabilities**。
 
 ### 工具链

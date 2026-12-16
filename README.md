@@ -45,7 +45,7 @@
 | 3D | Three.js + @react-three/fiber + @react-three/drei（按需加载） |
 | 路由 / 状态 | React Router 6 + Context API + 自定义 Hooks |
 | 国际化 | i18next + react-i18next |
-| 后端 | Node.js 20.19+ + Express 4 |
+| 后端 | Node.js 20.19+ + Express 5 |
 | 数据库 | SQLite（原生 SQL，全部参数化查询，WAL 模式） |
 | 安全 | helmet、CORS 白名单、express-rate-limit、bcryptjs、JWT |
 
